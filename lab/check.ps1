@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$Python = "python",
-    [int]$CanaryPort = 8765
+    [int]$CanaryPort = 8765,
+    [switch]$AllowColdSymbols
 )
 $ErrorActionPreference = "Stop"
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -38,11 +39,19 @@ try {
 if ($pythonCommand) {
     $symbols = & $pythonCommand.Source -c "from volatility3.framework import constants; import os; print(os.path.join(constants.CACHE_PATH, 'symbols', 'windows'))" 2>$null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $symbols)) {
-        $failures.Add("MISSING: Volatility symbols cache directory is unavailable; run Volatility once against a compatible Windows image to warm it.")
+        if ($AllowColdSymbols) {
+            Write-Warning "COLD CACHE: Windows symbols are not cached yet; spike will try windows.info after capture and requires symbol-server access."
+        } else {
+            $failures.Add("MISSING: Volatility symbols cache directory is unavailable; run Volatility once against a compatible Windows image to warm it, or use -AllowColdSymbols for a first capture with network access.")
+        }
     } else {
         $cachedFiles = Get-ChildItem -Path $symbols -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $cachedFiles) {
-            $failures.Add("MISSING: Volatility symbols cache is empty; run Volatility once against a compatible Windows image to warm it.")
+            if ($AllowColdSymbols) {
+                Write-Warning "COLD CACHE: Windows symbols are not cached yet; spike will try windows.info after capture and requires symbol-server access."
+            } else {
+                $failures.Add("MISSING: Volatility symbols cache is empty; run Volatility once against a compatible Windows image to warm it, or use -AllowColdSymbols for a first capture with network access.")
+            }
         } else {
             Write-Host "OK: Volatility symbols cache contains cached files."
         }
