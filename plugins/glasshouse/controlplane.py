@@ -17,6 +17,7 @@ from volatility3.plugins.glasshouse.parsers import cdp, playwright
 from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
+from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
 
@@ -419,6 +420,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             # Pair recovered responses with their commands before building
             # rows: attempts without outcomes must not read as successes.
             pair_responses(evidence_records)
+            correlate_agent_intent(evidence_records)
             for pid, name, role, role_evidence, hits in collected:
                 offsets_by_key = {}
                 for hit in hits:

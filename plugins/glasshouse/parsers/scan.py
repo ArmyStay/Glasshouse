@@ -6,7 +6,7 @@ from typing import Callable, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from .jsonstream import JsonObjectFinder
 from .model import Action
-from . import anchors, cdp, playwright
+from . import anchors, cdp, mcp, playwright
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ class MemoryScanner:
         if max_scan < 0:
             raise ValueError("max_scan must be non-negative")
         self.read, self.regions = read, list(regions)
-        self.parsers = list(parsers or (cdp, playwright, cdp.responses))
+        self.parsers = list(parsers or (cdp, playwright, cdp.responses, mcp))
         self.chunk_size, self.overlap = chunk_size, overlap
         # Kept as a diagnostic threshold for compatibility; it never suppresses scanning.
         self.max_region, self.max_scan = max_region, max_scan
