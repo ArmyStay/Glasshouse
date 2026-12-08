@@ -8,3 +8,6 @@ venv/
 *.elf
 *.vmem
 *.jsonl
+results/
+
+*.egg-info/

@@ -1,0 +1,135 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$VmName,
+    [Parameter(Mandatory = $true)][string]$GuestRepoPath,
+    [Parameter(Mandatory = $true)][string]$GuestPython,
+    [Parameter(Mandatory = $true)][string]$CanaryUrl,
+    [string]$Python = "python",
+    [string]$Volatility = "vol.exe",
+    [int]$CanaryPort = 8765,
+    [int]$CaptureDelaySeconds = 15,
+    [int]$HoldSeconds = 180
+)
+$ErrorActionPreference = "Stop"
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$ResultsRoot = Join-Path $RepoRoot "results"
+$RunName = "run-" + (Get-Date -Format "yyyyMMdd-HHmmss")
+$RunDir = Join-Path $ResultsRoot $RunName
+New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
+$ConsoleLog = Join-Path $RunDir "console.log"
+Start-Transcript -Path $ConsoleLog -Force | Out-Null
+$canaryProcess = $null
+$agentJob = $null
+$exitCode = 0
+
+function Invoke-LoggedNative {
+    param([string]$FilePath, [string[]]$Arguments, [string]$LogPath)
+    Write-Host "> $FilePath $($Arguments -join ' ')"
+    & $FilePath @Arguments 2>&1 | Tee-Object -FilePath $LogPath
+    if ($LASTEXITCODE -ne 0) { throw "$FilePath failed with exit code $LASTEXITCODE; see $LogPath" }
+}
+
+try {
+    $powerShellHost = (Get-Process -Id $PID).Path
+    & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check.ps1") -Python $Python -CanaryPort $CanaryPort
+    if ($LASTEXITCODE -ne 0) { throw "Lab preflight failed." }
+    $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
+    $vbox = $vboxCommand.Source
+    $volCommand = Get-Command $Volatility -ErrorAction Stop
+    $vol = $volCommand.Source
+    $pythonCommand = Get-Command $Python -ErrorAction Stop
+    $pythonExe = $pythonCommand.Source
+    $pluginPath = Join-Path $RepoRoot "plugins"
+    $corePath = Join-Path $RunDir "mem.elf"
+    $jsonlPath = Join-Path $RunDir "glasshouse.jsonl"
+    $canaryStdout = Join-Path $RunDir "canary.stdout.log"
+    $canaryStderr = Join-Path $RunDir "canary.stderr.log"
+    $agentLog = Join-Path $RunDir "guest-agent.log"
+
+    $canaryUri = [Uri]$CanaryUrl
+    if ($canaryUri.Scheme -ne "http" -or $canaryUri.Port -ne $CanaryPort) {
+        throw "CanaryUrl must be an http URL using the selected canary port $CanaryPort."
+    }
+    $canaryScript = Join-Path $RepoRoot "demo\canary_server.py"
+    $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
+        -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
+    $canaryReady = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try { $null = Invoke-WebRequest -Uri $CanaryUrl -TimeoutSec 2; $canaryReady = $true; break } catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $canaryReady) { throw "Canary did not become reachable at $CanaryUrl; configure a guest-reachable host URL/firewall rule." }
+
+    $credential = Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName"
+    $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential.Password)
+    try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
+    $guestUser = if ($credential.UserName.Contains("\")) { $credential.UserName.Split("\")[-1] } else { $credential.UserName }
+    $guestAgent = "$GuestRepoPath\demo\agent_session.py"
+
+    # Run inside the Windows guest so the driver/browser are actually present in the VM dump.
+    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $GuestRepoPath, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog) -ScriptBlock {
+        param($VBox, $VM, $GuestPy, $User, $Password, $GuestRepo, $Agent, $Url, $Hold, $Log)
+        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password `
+            --wait-exit --wait-stdout --wait-stderr -- $Agent --url $Url --remote-debugging-port 0 --hold-seconds $Hold 2>&1
+        $code = $LASTEXITCODE
+        $output | Out-File -FilePath $Log -Encoding utf8
+        if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
+    }
+
+    Start-Sleep -Seconds $CaptureDelaySeconds
+    $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
+    if ($LASTEXITCODE -ne 0 -or ($vmInfo -join "`n") -notmatch 'VMState="running"') {
+        throw "VirtualBox VM '$VmName' is not running; no guest process can be captured."
+    }
+    Invoke-LoggedNative -FilePath $vbox -Arguments @("debugvm", $VmName, "dumpvmcore", "--filename", $corePath) -LogPath (Join-Path $RunDir "dumpvmcore.log")
+
+    if ((Wait-Job -Job $agentJob -Timeout ($HoldSeconds + 120)) -eq $null) {
+        Stop-Job $agentJob -ErrorAction SilentlyContinue
+        throw "Guest agent did not finish within the expected time; see $agentLog"
+    }
+    Receive-Job $agentJob | Out-File -FilePath (Join-Path $RunDir "guest-agent-job.log") -Encoding utf8
+    if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
+
+    Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.info") -LogPath (Join-Path $RunDir "windows-info.log")
+    Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.pslist") -LogPath (Join-Path $RunDir "windows-pslist.log")
+    Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "glasshouse.controlplane.ControlPlane", "--jsonl", $jsonlPath, "--stats") -LogPath (Join-Path $RunDir "glasshouse.log")
+
+    $records = @()
+    if (Test-Path $jsonlPath) {
+        $records = @(Get-Content $jsonlPath | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+    }
+    $bySource = $records | Group-Object source | Sort-Object Name
+    $byRole = $records | Group-Object role | Sort-Object Name
+    $summary = [System.Collections.Generic.List[string]]::new()
+    $summary.Add("# Glasshouse Windows validation run")
+    $summary.Add("")
+    $summary.Add("- Run: $RunName")
+    $summary.Add("- VM: $VmName")
+    $summary.Add("- Core: mem.elf")
+    $summary.Add("- JSONL records: $($records.Count)")
+    $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")
+    $summary.Add("")
+    $summary.Add("## Counts by source")
+    $summary.Add("")
+    $summary.Add("| Source | Records |`n|---|---:|")
+    foreach ($group in $bySource) { $summary.Add("| $($group.Name) | $($group.Count) |") }
+    $summary.Add("")
+    $summary.Add("## Counts by role")
+    $summary.Add("")
+    $summary.Add("| Role | Records |`n|---|---:|")
+    foreach ($group in $byRole) { $summary.Add("| $($group.Name) | $($group.Count) |") }
+    $summary.Add("")
+    $summary.Add("See the adjacent console and Volatility logs for plugin diagnostics. A Windows memory run was attempted; assess the recovered protocol evidence before making any support claim.")
+    $summary | Set-Content -Path (Join-Path $RunDir "SUMMARY.md") -Encoding utf8
+    Write-Host "Run artifacts written to $RunDir"
+} catch {
+    $exitCode = 1
+    Write-Error $_
+    "ERROR: $_" | Add-Content -Path $ConsoleLog -ErrorAction SilentlyContinue
+} finally {
+    if ($agentJob -and $agentJob.State -eq "Running") { Stop-Job $agentJob -ErrorAction SilentlyContinue }
+    if ($agentJob) { Remove-Job $agentJob -Force -ErrorAction SilentlyContinue }
+    if ($canaryProcess -and -not $canaryProcess.HasExited) { Stop-Process -Id $canaryProcess.Id -Force -ErrorAction SilentlyContinue }
+    Stop-Transcript | Out-Null
+}
+exit $exitCode

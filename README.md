@@ -31,7 +31,7 @@ python -m pytest -q
 python -m compileall plugins
 ```
 
-The parser modules have no Volatility dependency and can be exercised independently. No captured memory sample is included yet.
+The parser modules have no Volatility dependency and can be exercised independently. No captured memory sample is included yet. CI runs these checks on pushes and pull requests.
 
 ## Volatility usage (once validated)
 
@@ -41,7 +41,17 @@ Install Volatility 3, then use the repository's `plugins` directory as an additi
 vol -p .\plugins -f .\mem.elf glasshouse.controlplane.ControlPlane
 ```
 
-Use `--help` for plugin options. The intended output includes process, role, protocol, action, target, risk, flags, count, and memory offset. A time is shown only when it is present in a recovered record; otherwise it is unavailable. Memory offsets are not timestamps. `--jsonl` can write full records to a JSON Lines file.
+Use `--help` for plugin options. `--max-region-mb` marks large VADs in diagnostics; it no longer drops them. `--max-scan-mb` bounds unique bytes scanned per VAD, and any unscanned remainder is reported by byte count. `--all-hits` retains each instance and offset; the default aggregates duplicate actions. `--stats` logs candidate anchors, finder failures, parser rejections, and hits. The intended 14-column output includes process, role, role evidence, time, protocol, action, target, risk, flags, count, and memory offset. A time is shown only when it is present in a recovered record; otherwise it is unavailable. Memory offsets are not timestamps. Netscan observations have no memory offset. `--jsonl` can write full records to a JSON Lines file.
+
+## Windows lab workflow
+
+The Windows run has not yet been performed. To run the first end-to-end spike from a Windows host with a running VM and Guest Additions, follow [the lab prerequisites](lab/README.md), then use one invocation (adjust the VM and shared guest paths):
+
+```powershell
+.\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/"
+```
+
+This creates `results/run-<timestamp>/` with the memory core, JSONL, summary, and logs. Do not describe Windows recovery as validated until a successful run directory has been reviewed. See [false-positive notes](docs/FALSE_POSITIVE_NOTES.md) and [the Windows lab guide](docs/LAB_WINDOWS.md). The install pin uses the published PyPI version `volatility3==2.28.2`; Volatility 3 is the framework's product name, not the distribution version string.
 
 ## Safety and privacy
 

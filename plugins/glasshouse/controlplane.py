@@ -18,6 +18,20 @@ from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process
 
+
+def aggregate_hits(hits, all_hits=False):
+    """Group duplicate actions by default, or retain every hit/offset on request."""
+    if all_hits:
+        return [(hit, 1) for hit in hits]
+    counts = {}
+    for hit in hits:
+        key = hit.action.key()
+        if key not in counts:
+            counts[key] = [hit, 0]
+        counts[key][1] += 1
+    return list(counts.values())
+
+
 class ControlPlane(interfaces.plugins.PluginInterface):
     """Scan likely browser and controller processes, returning normalized events."""
     _required_framework_version = (2, 0, 0)
@@ -33,8 +47,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
+            requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
+            requirements.BooleanRequirement(name="stats", description="Log scanner candidate/rejection/hit summary", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
-            requirements.IntRequirement(name="max-region-mb", description="Maximum VAD size to scan", default=512, optional=True),
+            requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
+            requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path", optional=True),
         ]
@@ -44,31 +61,47 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         pid_filter = pslist.PsList.create_pid_filter(self.config.get("pid", None))
         scope = self.config.get("scope", "auto")
         try:
-            processes = pslist.PsList.list_processes(
-                context=self.context, kernel_module_name=self.config["kernel"], filter_func=pid_filter
-            )
-            for proc in processes:
-                try:
-                    pid = int(proc.UniqueProcessId)
-                except Exception as exc:
-                    vollog.warning("Glasshouse skipped process with unreadable PID (%s)", type(exc).__name__)
-                    continue
-                try:
-                    name = utility.array_to_string(proc.ImageFileName).lower()
-                except Exception as exc:
-                    name = "unknown.exe"
-                    vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
-                try:
-                    command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
-                except Exception as exc:
-                    command = ""
-                    vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
-                classification = classify_process(name, command, scope)
-                if classification.selected:
-                    yield proc, pid, name, command, classification.role, classification.evidence
+            processes = list(pslist.PsList.list_processes(
+                context=self.context, kernel_module_name=self.config["kernel"], filter_func=lambda _proc: False
+            ))
         except Exception as exc:
             vollog.warning("Glasshouse process enumeration failed (%s)", type(exc).__name__)
             return
+
+        process_rows = []
+        by_pid = {}
+        for proc in processes:
+            try:
+                pid = int(proc.UniqueProcessId)
+            except Exception as exc:
+                vollog.warning("Glasshouse skipped process with unreadable PID (%s)", type(exc).__name__)
+                continue
+            try:
+                name = utility.array_to_string(proc.ImageFileName).lower()
+            except Exception as exc:
+                name = "unknown.exe"
+                vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
+            try:
+                command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
+            except Exception as exc:
+                command = ""
+                vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
+            try:
+                parent_pid = int(proc.InheritedFromUniqueProcessId)
+            except Exception:
+                parent_pid = None
+            row = (proc, pid, name, command, parent_pid)
+            process_rows.append(row)
+            by_pid[pid] = row
+
+        for proc, pid, name, command, parent_pid in process_rows:
+            if pid_filter(proc):
+                continue
+            parent = by_pid.get(parent_pid)
+            parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
+            classification = classify_process(name, command, scope, parent_name, parent_command)
+            if classification.selected:
+                yield proc, pid, name, command, classification.role, classification.evidence
 
     def _network_actions(self, browser_pids, process_info):
         """Report only sockets explicitly correlated to a CDP debug port."""
@@ -81,15 +114,20 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             return []
 
         expected_ports = set()
-        for _pid, (_name, command) in browser_pids.items():
-            expected_ports.update(int(value) for value in re.findall(
+        dynamic_port_pids = set()
+        for pid, (_name, command) in browser_pids.items():
+            declared = [int(value) for value in re.findall(
                 r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", command.lower()
-            ))
+            )]
+            expected_ports.update(port for port in declared if port > 0)
+            if 0 in declared:
+                dynamic_port_pids.add(pid)
 
-        # A declared port is only useful if netscan finds a browser-owned
-        # listener on it. Ordinary browser traffic is deliberately ignored.
+        # A fixed declared port is exact evidence. Port zero asks Chromium to
+        # bind an ephemeral listener, so correlate that PID's listener first,
+        # then accept only loopback endpoints targeting the discovered port.
         listeners = []
-        endpoints = []
+        candidate_endpoints = []
         object_errors = 0
         for obj in objects:
             try:
@@ -103,29 +141,30 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         state = str(obj.State.description).upper()
                     except Exception:
                         state = "UNKNOWN"
-                    if "LISTEN" in state and pid in browser_pids and local_port in expected_ports:
+                    if "LISTEN" in state and pid in browser_pids and (
+                        local_port in expected_ports or pid in dynamic_port_pids
+                    ):
                         listeners.append((pid, local_addr, local_port, obj))
                     elif (pid not in browser_pids
-                          and remote_port in expected_ports
                           and str(remote_addr) in ("127.0.0.1", "::1", "localhost")):
-                        endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
-                elif isinstance(obj, network._TCP_LISTENER):
-                    pid = int(obj.get_owner_pid())
-                    port = int(obj.LocalPort)
-                    if pid in browser_pids and port in expected_ports:
-                        listeners.append((pid, obj.get_local_address(), port, obj))
+                        candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
             except Exception:
                 object_errors += 1
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
+        correlated_ports = expected_ports | {port for _pid, _address, port, _obj in listeners}
+        endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
 
         actions = []
         for pid, address, port, _obj in listeners:
             display_address = str(address) if address is not None else "unknown"
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_listener", Kind.NETWORK,
-                target=f"{display_address}:{port}", detail="listener matches browser remote-debugging-port",
-                risk=Risk.MEDIUM, flags=["debug_port_listener"], confidence=.7,
+                target=f"{display_address}:{port}",
+                detail=("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
+                        else "listener matches browser remote-debugging-port"),
+                risk=Risk.MEDIUM, flags=["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else []),
+                confidence=.55 if pid in dynamic_port_pids else .7,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
             process_name = process_info.get(pid, ("unknown.exe", "", "uncertain", []))[0]
@@ -142,23 +181,28 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             layer_name = proc.add_process_layer()
             layer = self.context.layers[layer_name]
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d could not create process layer (%s)", pid, type(exc).__name__)
-            return []
+            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unscanned_bytes=unknown",
+                           pid, type(exc).__name__)
+            return [], {}
         try:
             vad_root = proc.get_vad_root()
             vad_iter = iter(vad_root.traverse())
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d could not traverse VADs (%s)", pid, type(exc).__name__)
-            return []
+            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unscanned_bytes=unknown",
+                           pid, type(exc).__name__)
+            return [], {}
         regions = []
         vad_errors = 0
+        vad_error_bytes = 0
+        vad_error_unknown_sizes = 0
         while True:
             try:
                 vad = next(vad_iter)
             except StopIteration:
                 break
             except Exception as exc:
-                vollog.warning("Glasshouse PID %d VAD enumeration stopped (%s)", pid, type(exc).__name__)
+                vollog.warning("Glasshouse PID %d VAD enumeration stopped (%s); remaining_vad_bytes=unknown",
+                               pid, type(exc).__name__)
                 break
             try:
                 start, size, private = int(vad.get_start()), int(vad.get_size()), bool(vad.get_private_memory())
@@ -169,22 +213,36 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 regions.append(Region(start, size, private, path))
             except Exception:
                 vad_errors += 1
+                try:
+                    skipped_size = int(vad.get_size())
+                    if skipped_size > 0:
+                        vad_error_bytes += skipped_size
+                    else:
+                        vad_error_unknown_sizes += 1
+                except Exception:
+                    vad_error_unknown_sizes += 1
         if vad_errors:
-            vollog.warning("Glasshouse PID %d skipped %d VADs with unreadable metadata", pid, vad_errors)
+            vollog.warning(
+                "Glasshouse PID %d skipped VADs for unreadable metadata: count=%d known_bytes=%d unknown_size_count=%d",
+                pid, vad_errors, vad_error_bytes, vad_error_unknown_sizes,
+            )
         max_region = max(1, int(self.config.get("max-region-mb", 512))) * 1024 * 1024
+        max_scan = max(0, int(self.config.get("max-scan-mb", 2048))) * 1024 * 1024
         scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=True), regions,
-                                parsers=(cdp, playwright), max_region=max_region,
+                                parsers=(cdp, playwright), max_region=max_region, max_scan=max_scan,
                                 include_shared=self.config.get("include-shared", False),
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
-        if any(stats[key] for key in ("regions_skipped_large", "regions_skipped_shared", "read_errors", "empty_reads", "finder_errors", "parser_errors")):
+        if any(stats[key] for key in ("regions_over_max_region", "regions_skipped_invalid", "bytes_skipped_shared", "bytes_skipped_over_budget", "bytes_read_errors", "bytes_empty_reads", "finder_errors", "parser_errors")):
             vollog.warning(
-                "Glasshouse PID %d (%s) scan diagnostics: VADs=%d skipped_large=%d skipped_shared=%d read_errors=%d empty_reads=%d finder_errors=%d parser_errors=%d",
-                pid, process_name, stats["regions_scanned"], stats["regions_skipped_large"],
-                stats["regions_skipped_shared"], stats["read_errors"], stats["empty_reads"], stats["finder_errors"], stats["parser_errors"],
+                "Glasshouse PID %d (%s) scan bytes: scanned=%d skipped_shared_bytes=%d skipped_budget_bytes=%d skipped_invalid_regions=%d invalid_region_bytes=%d read_error_bytes=%d empty_read_bytes=%d finder_errors=%d parser_errors=%d (large_vads=%d)",
+                pid, process_name, stats["bytes_scanned"], stats["bytes_skipped_shared"],
+                stats["bytes_skipped_over_budget"], stats["regions_skipped_invalid"], stats["bytes_skipped_invalid"],
+                stats["bytes_read_errors"], stats["bytes_empty_reads"], stats["finder_errors"],
+                stats["parser_errors"], stats["regions_over_max_region"],
             )
-        return hits
+        return hits, stats
 
     def run(self):
         columns = [(name, kind) for name, kind in (("PID", int), ("Process", str), ("Role", str), ("Role evidence", str), ("Time (ms)", int), ("Framework", str), ("Action", str), ("Method", str), ("Target", str), ("Detail", str), ("Risk", str), ("Flags", str), ("Count", int), ("Offset", format_hints.Hex))]
@@ -194,14 +252,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
+            stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
+            parser_exceptions = 0
             for proc, pid, name, command, role, role_evidence in candidates:
-                hits = self._scan_process(proc, pid, name)
-                counts = {}
-                for hit in hits:
-                    key = hit.action.key()
-                    if key not in counts: counts[key] = [hit, 0]
-                    counts[key][1] += 1
-                for hit, count in counts.values():
+                hits, scan_stats = self._scan_process(proc, pid, name)
+                for key in stats_totals:
+                    for parser_name, value in scan_stats.get(key, {}).items():
+                        stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
+                parser_exceptions += scan_stats.get("parser_errors", 0)
+                for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
                     evidence_records.append(EvidenceRecord(pid, name, hit.offset, action))
                     record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
@@ -209,12 +268,21 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                               "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
                               "session": action.session, "message_id": action.message_id, "source": action.source, "confidence": action.confidence}
                     all_records.append(record)
+            if self.config.get("stats", False):
+                for parser_name in ("cdp", "playwright"):
+                    vollog.info(
+                        "Glasshouse stats %s: candidate_anchors=%d finder_failures=%d parser_rejections=%d hits=%d parser_exceptions=%d",
+                        parser_name, stats_totals["candidate_anchors"].get(parser_name, 0),
+                        stats_totals["finder_errors_by_parser"].get(parser_name, 0),
+                        stats_totals["rejected_candidates"].get(parser_name, 0),
+                        stats_totals["hits_by_parser"].get(parser_name, 0), parser_exceptions,
+                    )
             if not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,
                         "framework": action.framework, "action": action.kind.value, "method": action.method,
                         "target": action.target, "detail": action.detail, "risk": action.risk.value,
-                        "flags": action.flags, "count": 1, "offset": 0, "session": "",
+                        "flags": action.flags, "count": 1, "offset": None, "session": "",
                         "message_id": None, "source": "netscan", "confidence": action.confidence})
             rule_span = max(0, int(self.config.get("rule-span-mb", 16))) * 1024 * 1024
             findings = find_new_origin_after_sensitive(evidence_records)
@@ -230,7 +298,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "count": 1, "offset": min(offsets) if offsets else 0,
                     "session": "", "message_id": None, "source": "sequence-rules", "confidence": finding.confidence,
                     "evidence_offsets": offsets})
-            all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"]))
+            all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"] if r["offset"] is not None else -1))
             jsonl_path = self.config.get("jsonl")
             if jsonl_path:
                 try:
@@ -242,6 +310,6 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             for index, row in enumerate(all_records):
                 yield (0, (row["pid"], row["process"], row["role"], ",".join(row.get("role_evidence", [])),
                            row["time"] if row["time"] is not None else renderers.NotApplicableValue(), row["framework"], row["action"], row["method"],
-                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], format_hints.Hex(row["offset"])))
+                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], renderers.NotApplicableValue() if row["source"] == "netscan" else format_hints.Hex(row["offset"])))
                 if self._progress_callback: self._progress_callback(int((index + 1) * 100 / max(1, len(all_records))), "Scanning browser control-plane artifacts")
         return renderers.TreeGrid(columns, generate())
