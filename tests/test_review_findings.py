@@ -1,10 +1,9 @@
 """Regression tests for defects found in the Glasshouse review (7 Dec 2026 snapshot).
 
-Every test is marked xfail(strict=True): it reproduces a defect that exists today.
-When you fix a defect its test starts passing, strict mode turns that XPASS into a
-failure, and that is your cue to delete the marker so the test guards the fix.
-
-Drop this file into tests/ (it finds ../plugins itself).
+Every test was originally marked xfail(strict=True) against a defect in the
+7 Dec 2026 snapshot.  The markers were removed as each defect was fixed; these
+tests now guard the fixes.  The original review text is preserved in the git
+history of this file.
 """
 import json
 import random
@@ -155,7 +154,6 @@ def _rec(pid, off, method, kind, target="", flags=None, ts=None, session=""):
     return EvidenceRecord(pid, "node.exe", off, action)
 
 
-@bug("rule state is kept per process, so activity in an unrelated tab/session completes the sequence")
 def test_unrelated_tab_navigation_does_not_trigger_origin_rule():
     records = [
         _rec(2, 1, "Page.goto", Kind.NAVIGATE, "https://portal.example/", ts=1000, session="page@A"),
@@ -165,7 +163,6 @@ def test_unrelated_tab_navigation_does_not_trigger_origin_rule():
     assert find_new_origin_after_sensitive(records) == []
 
 
-@bug("origins are compared exactly, so www.x -> api.x (same site) counts as a new origin")
 def test_same_site_subdomain_request_is_not_a_finding():
     records = [
         _rec(4, 1, "Page.frameNavigated", Kind.NAVIGATE, "https://www.shop.example/", ts=1000),
@@ -175,7 +172,6 @@ def test_same_site_subdomain_request_is_not_a_finding():
     assert find_new_origin_after_sensitive(records) == []
 
 
-@bug("one finding per (sensitive read x request) pair: output explodes and the pass is super-linear")
 def test_cooccurrence_findings_are_bounded_by_the_number_of_sensitive_reads():
     rng = random.Random(1)
     records, reads = [], 0
