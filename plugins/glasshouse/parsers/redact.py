@@ -41,7 +41,7 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
 
 _SENSITIVE_QUERY_KEY = re.compile(
     r"(?i)^(token|access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|"
-    r"secret|client[_-]?secret|password|passwd|pwd|pass|session|sid|auth|authorization|"
+    r"secret|client[_-]?secret|password|passwd|pwd|pw|pass|session|sid|auth|authorization|"
     r"code|signature|sig|otp|code_verifier|assertion)$"
 )
 
