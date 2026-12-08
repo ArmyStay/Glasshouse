@@ -14,7 +14,9 @@ def _add(methods, kind, risk=Risk.LOW, target="", detail="", flags=()):
 _add("Page.navigate Page.reload Page.navigateToHistoryEntry Page.frameNavigated Page.frameRequestedNavigation", Kind.NAVIGATE, target="url", detail="entryId")
 _add("Input.dispatchMouseEvent Input.dispatchTouchEvent", Kind.CLICK, Risk.LOW, "x", "type")
 _add("Input.dispatchKeyEvent Input.insertText Input.imeSetComposition", Kind.TYPE, Risk.MEDIUM, "", "text", ("text_input",))
-_add("Runtime.evaluate Runtime.callFunctionOn Runtime.compileScript Debugger.evaluateOnCallFrame Debugger.setScriptSource", Kind.EVALUATE, Risk.MEDIUM, "", "expression", ("js_eval",))
+_add("Runtime.evaluate Runtime.compileScript Debugger.evaluateOnCallFrame", Kind.EVALUATE, Risk.MEDIUM, "", "expression", ("js_eval",))
+_add("Runtime.callFunctionOn", Kind.EVALUATE, Risk.MEDIUM, "", "functionDeclaration", ("js_eval",))
+_add("Debugger.setScriptSource", Kind.EVALUATE, Risk.HIGH, "", "scriptSource", ("js_eval",))
 _add("Page.addScriptToEvaluateOnNewDocument", Kind.EVALUATE, Risk.MEDIUM, "", "source", ("script_injection",))
 _add("Storage.getCookies Network.getCookies Network.getAllCookies", Kind.READ_COOKIES, Risk.HIGH, flags=("cookie_read",))
 _add("Network.setCookie Network.setCookies Storage.setCookies Network.deleteCookies", Kind.WRITE_COOKIES, Risk.MEDIUM)
@@ -46,7 +48,19 @@ def valid_message(obj: Any) -> bool:
     if "sessionId" in obj and not isinstance(obj["sessionId"], str): return False
     if "id" in obj:
         return isinstance(obj["id"], int) and not isinstance(obj["id"], bool) and "result" not in obj and "error" not in obj
-    return isinstance(obj.get("params"), dict) and bool(obj["params"])
+    # CDP event params may be omitted or an empty object when the event has no
+    # payload fields. The surrounding JSON framing and method domain still
+    # need to validate; requiring non-empty params caused valid misses.
+    return "params" not in obj or isinstance(obj.get("params"), dict)
+
+def add_sensitive_js_flags(action: Action, expression: Any) -> Action:
+    """Mark common sensitive browser APIs mentioned in recovered JavaScript."""
+    exp = str(expression).lower()
+    for token, flag in (("document.cookie", "cookie_access"), ("localstorage", "storage_access"), ("sessionstorage", "storage_access"), ("indexeddb", "storage_access"), ("fetch(", "network_access"), ("xmlhttprequest", "network_access"), ("sendbeacon", "network_access"), ("websocket", "network_access"), ("navigator.credentials", "credential_access")):
+        if token in exp:
+            action.add_flag(flag, Risk.HIGH)
+    return action
+
 
 def parse(obj: Any, redact: bool = True, include_events: bool = True, include_other: bool = True) -> Optional[Action]:
     if not valid_message(obj): return None
@@ -64,9 +78,18 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
         detail = str(req.get("method") or ("status=" + str(resp.get("status")) if resp else ""))
     elif method in ("Page.frameNavigated", "Page.frameRequestedNavigation"):
         frame = params.get("frame", {})
-        url = frame.get("url", "") if isinstance(frame, dict) else ""
+        url = (frame.get("url", "") if isinstance(frame, dict) else "") or params.get("url", "")
         target = redact_url(str(url)) if redact else str(url)
-        detail = str(frame.get("name", "")) if isinstance(frame, dict) else ""
+        detail = str(frame.get("name", "")) if isinstance(frame, dict) else str(params.get("reason", ""))
+    elif method == "Target.attachedToTarget":
+        info = params.get("targetInfo", {})
+        if isinstance(info, dict):
+            target = redact_url(str(info.get("url", ""))) if redact else str(info.get("url", ""))
+            detail = str(info.get("type", ""))
+    elif method == "Network.setExtraHTTPHeaders":
+        headers = params.get("headers", {})
+        if isinstance(headers, dict):
+            detail = "header_names=" + ",".join(sorted(str(key) for key in headers))
     elif method in ("Input.dispatchKeyEvent", "Input.insertText", "Input.imeSetComposition"):
         # CDP key events can contain each typed character, and unlike a
         # Playwright fill call they carry no reliable selector to assess.
@@ -92,7 +115,9 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
                     list(flags), session=obj.get("sessionId", ""), message_id=obj.get("id"), confidence=1.0 if method in _RULES else .6)
     if "file:" in target.lower(): action.add_flag("file_url", Risk.MEDIUM)
     if kind == Kind.EVALUATE:
-        exp = str(params.get("expression", params.get("source", ""))).lower()
-        for token, flag in (("document.cookie", "cookie_access"), ("localstorage", "storage_access"), ("sessionstorage", "storage_access"), ("indexeddb", "storage_access"), ("fetch(", "network_access"), ("websocket", "network_access"), ("navigator.credentials", "credential_access")):
-            if token in exp: action.add_flag(flag, Risk.HIGH)
+        expression = params.get("expression", params.get("functionDeclaration", params.get("scriptSource", params.get("source", ""))))
+        add_sensitive_js_flags(action, expression)
+    wall_time = params.get("wallTime")
+    if isinstance(wall_time, (int, float)) and 1_000_000_000 < wall_time < 4_000_000_000:
+        action.timestamp_ms = int(wall_time * 1000)
     return action

@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins"))
 from glasshouse.parsers import cdp, playwright
 from glasshouse.parsers.scan import MemoryScanner, Region
 from glasshouse.parsers.model import Kind, Risk
-from glasshouse.parsers.redact import redact_url
+from glasshouse.parsers.redact import redact_text, redact_url
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.request import urlopen
@@ -15,7 +15,9 @@ from demo.canary_server import Handler
 def test_cdp_validates_and_redacts():
     action = cdp.parse({"id": 4, "method": "Input.insertText", "params": {"text": "Hunter2!"}})
     assert action and action.kind is Kind.TYPE and action.detail != "Hunter2!"
-    assert cdp.parse({"method": "Accessibility.getFullAXTree"}) is None
+    empty_event = cdp.parse({"method": "Inspector.detached"})
+    assert empty_event and empty_event.direction == "event"
+    assert cdp.parse({"method": "Inspector.detached", "params": None}) is None
     assert cdp.parse({"id": 4, "method": "Fake.run", "params": {}}) is None
     assert cdp.parse({"id": 4, "method": "Page.navigate", "params": {}, "result": {}}) is None
 
@@ -28,21 +30,64 @@ def test_cdp_key_event_redaction_and_navigation_event_url():
     assert nav.detail == "login"
 
 
-def test_sensitive_eval_flags():
+def test_playwright_eval_marks_sensitive_api_and_masks_selectorless_input():
+    evaluation = playwright.parse({"metadata": {"apiName": "Page.evaluate", "wallTime": 1700000000000},
+                                  "params": {"expression": "() => document.cookie"}})
+    assert evaluation and evaluation.risk is Risk.HIGH and "cookie_access" in evaluation.flags
+    typed = playwright.parse({"metadata": {"apiName": "Keyboard.insertText"}, "params": {"text": "demo-secret"}})
+    assert typed and typed.detail == "[REDACTED:typed-input len=11]"
+
+
+def test_playwright_python_snake_case_api_names():
+    base = {"metadata": {"wallTime": 1700000000000}, "params": {}}
+    expected = {
+        "Browser.new_context": Kind.LIFECYCLE,
+        "BrowserContext.new_page": Kind.LIFECYCLE,
+        "BrowserContext.new_cdp_session": Kind.ATTACH,
+    }
+    for api_name, kind in expected.items():
+        action = playwright.parse({**base, "metadata": {**base["metadata"], "apiName": api_name}})
+        assert action and action.kind is kind and action.confidence == 1.0
+
+
+def test_sensitive_eval_flags_and_wall_time():
+    action = cdp.parse({"method": "Network.requestWillBeSent", "params": {"request": {"url": "https://example.test"}, "wallTime": 1700000000.25, "timestamp": 22.5}})
+    assert action and action.timestamp_ms == 1700000000250
     action = cdp.parse({"id": 2, "method": "Runtime.evaluate", "params": {"expression": "document.cookie"}})
     assert action and action.risk is Risk.HIGH and "cookie_access" in action.flags
+    action = cdp.parse({"id": 3, "method": "Runtime.callFunctionOn", "params": {"functionDeclaration": "function(){ return document.cookie }"}})
+    assert action and "document.cookie" in action.detail and "cookie_access" in action.flags
+    target = cdp.parse({"method": "Target.attachedToTarget", "params": {"targetInfo": {"type": "page", "url": "https://example.test"}}})
+    assert target and target.target == "https://example.test" and target.detail == "page"
+    headers = cdp.parse({"id": 4, "method": "Network.setExtraHTTPHeaders", "params": {"headers": {"Authorization": "super-secret", "X-Demo": "ok"}}})
+    assert headers and "Authorization" in headers.detail and "super-secret" not in headers.detail
 
 
 def test_playwright_metadata_and_password_field_redaction():
     item = {"id": 12, "guid": "g1", "metadata": {"apiName": "Locator.fill", "wallTime": 1700000000000, "location": {"file": "agent.js", "line": 8}}, "params": {"selector": "input[name=password]", "value": "secret"}}
     action = playwright.parse(item)
     assert action and action.kind is Kind.TYPE and action.timestamp_ms == 1700000000000
-    assert action.source == "agent.js:8" and action.detail != "secret"
+    assert action.source == "[PATH]/agent.js:8" and action.detail != "secret"
     assert playwright.parse({**item, "metadata": {**item["metadata"], "internal": True}}) is None
+
+
+def test_password_short_field_hint_is_redacted():
+    item = {"metadata": {"apiName": "Page.fill"}, "params": {"selector": "#pw", "value": "Hunter2!"}}
+    action = playwright.parse(item)
+    assert action and action.detail == "[REDACTED:typed-into-sensitive-field len=8]"
 
 
 def test_url_redaction_handles_sensitive_query_fields():
     assert redact_url("https://example.test/?user=alice&pw=hunter2&view=home") == "https://example.test/?user=alice&pw=[REDACTED]&view=home"
+    assert redact_url("https://example.test/cb#access_token=secret-value&state=ok") == "https://example.test/cb#access_token=[REDACTED]&state=ok"
+
+
+def test_javascript_and_file_paths_redact_arbitrary_secrets_and_user_dirs():
+    from glasshouse.parsers.redact import redact_path
+    assert "pw=[REDACTED]" in redact_text('fetch("https://example.test/?pw=secret-value")')
+    assert redact_path(r"C:\\Users\\alice\\Documents\\private.txt") == "[PATH]/private.txt"
+    screenshot = playwright.parse({"metadata": {"apiName": "Page.screenshot"}, "params": {"path": r"C:\\Users\\alice\\shot.png"}})
+    assert screenshot and screenshot.target == "[PATH]/shot.png"
 
 
 def test_scanner_cdp_playwright_and_static_decoy():
@@ -61,11 +106,60 @@ def test_scanner_finds_record_crossing_chunk_boundary_once():
     assert {hit.action.message_id for hit in hits} == {7, 8}
 
 
+def test_scanner_recovers_large_object_crossing_chunk_boundary():
+    payload = b'{"id":99,"method":"Page.navigate","params":{"url":"https://example.test/' + b"A" * 200_000 + b'"}}'
+    boundary = 512 * 1024
+    blob = b"X" * (boundary - 100_000) + payload + b"Y" * 50_000
+    hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))],
+                              chunk_size=boundary, overlap=256 * 1024).scan())
+    assert len(hits) == 1
+    assert hits[0].action.message_id == 99
+    assert hits[0].offset == boundary - 100_000
+
+
+def test_scanner_does_not_double_report_nested_playwright_cdp_payload():
+    import json
+    frame = {"id": 13, "guid": "session", "metadata": {"apiName": "CDPSession.send", "wallTime": 1700000000000},
+             "params": {"method": "Page.captureScreenshot", "params": {"format": "png"}}}
+    blob = b"prefix" + json.dumps(frame).encode() + b"suffix"
+    hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))]).scan())
+    assert len(hits) == 1
+    assert hits[0].action.framework == "playwright"
+    assert hits[0].action.method == "Page.captureScreenshot"
+    assert hits[0].offset == blob.index(b"{")
+
+
 def test_private_regions_only_by_default_and_shared_opt_in():
     blob = b'{"id":1,"method":"Page.navigate","params":{}}'
     region = Region(0, len(blob), private=False)
     assert list(MemoryScanner(lambda o, n: blob[o:o+n], [region]).scan()) == []
     assert len(list(MemoryScanner(lambda o, n: blob[o:o+n], [region], include_shared=True).scan())) == 1
+
+
+def test_scanner_counts_json_finder_failures(monkeypatch):
+    from glasshouse.parsers import scan
+    class BrokenFinder:
+        def __init__(self, *args, **kwargs):
+            pass
+        def find(self, *args, **kwargs):
+            raise ValueError("synthetic decode failure")
+    monkeypatch.setattr(scan, "JsonObjectFinder", BrokenFinder)
+    blob = b'{"id":1,"method":"Page.navigate","params":{}}'
+    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))])
+    assert list(scanner.scan()) == []
+    assert scanner.stats["finder_errors"] == 1
+
+
+def test_scanner_reports_skipped_regions_and_inaccessible_reads():
+    data = b'{"id":1,"method":"Page.navigate","params":{}}'
+    def failing_read(offset, size):
+        raise OSError("synthetic read failure")
+    scanner = MemoryScanner(failing_read, [Region(0, 16), Region(16, 16, private=False), Region(32, 100)],
+                            max_region=32, include_shared=False, chunk_size=16, overlap=4)
+    assert list(scanner.scan()) == []
+    assert scanner.stats["read_errors"] >= 1
+    assert scanner.stats["regions_skipped_shared"] == 1
+    assert scanner.stats["regions_skipped_large"] == 1
 
 
 def test_local_canary_serves_page_without_external_resources():
