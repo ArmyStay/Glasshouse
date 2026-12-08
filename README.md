@@ -7,11 +7,12 @@ Glasshouse is a Volatility 3 plugin prototype for recovering browser automation 
 ## What it looks for
 
 - Browser-driving clients and browser processes, with a default bias toward private process memory.
-- CDP commands/events and Playwright API records that survive in process heaps.
-- Navigation, input, script evaluation, cookie/storage access, page reads, screenshots, interception, permissions, and related actions.
-- Cautious sequence/co-occurrence rules for sensitive access followed by cross-origin activity. Timestamp-based findings require recovered wall-clock times; offset-only findings explicitly do not claim chronology. See [the rule's limits](docs/SEQUENCE_RULES.md).
+- CDP commands/events and Playwright API records that survive in process heaps, including UTF-16LE (.NET/Java/PowerShell) heaps, unicode-escaped keys, and messages smuggled inside `Target.sendMessageToTarget` payloads.
+- MCP tool-call records (`tools/call`) recovered from agent memory — which click was the agent's — correlated with the Playwright/CDP actions that executed them.
+- Navigation, input, script evaluation, cookie/storage access, page reads, screenshots, interception, permissions, and related actions. Recovered responses are paired with their commands by (session, id), so a denied command is reported as an attempt, not a success.
+- Cautious sequence/co-occurrence rules for sensitive access followed by cross-site activity, with state kept per process and session. Timestamp- or message-id-based findings claim only that ordering; offset-only findings explicitly do not claim chronology. See [the rule's limits](docs/SEQUENCE_RULES.md).
 
-Secret redaction is enabled by default. CDP text input is represented as a redacted marker and length; known credential-shaped strings, sensitive URL query and fragment values, JavaScript URL-like strings, and local directory paths are masked. Disabling redaction with `--no-redact` is dangerous and intended only for isolated, authorized lab analysis; it can expose credentials and private data in reports. Forensic output remains incomplete by nature: a memory scan can miss overwritten, compressed, fragmented, or non-JSON records, and recovery does not by itself prove which human or agent initiated an action.
+Secret redaction is enabled by default. All typed input (CDP or Playwright) is represented as a redacted marker and length, whatever the target field is called; known credential-shaped strings (including Stripe, Google OAuth and Basic-auth formats), sensitive key/value pairs in JSON/JS-object form, sensitive URL query and fragment values, and local directory paths are masked. Control characters (ESC/OSC sequences) recovered from memory are neutralised before output. Disabling redaction with `--no-redact` is dangerous and intended only for isolated, authorized lab analysis; it can expose credentials and private data in reports. Forensic output remains incomplete by nature: a memory scan can miss overwritten, compressed, fragmented, or non-JSON records (pages that cannot be read are reported as *unreadable*, not absent), and recovery does not by itself prove which human or agent initiated an action.
 
 ## Repository layout
 

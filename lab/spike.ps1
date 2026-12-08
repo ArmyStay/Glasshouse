@@ -8,7 +8,8 @@ param(
     [string]$Volatility = "vol.exe",
     [int]$CanaryPort = 8765,
     [int]$CaptureDelaySeconds = 15,
-    [int]$HoldSeconds = 180
+    [int]$HoldSeconds = 180,
+    [int]$BrowserDebugPort = 0
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -65,14 +66,19 @@ try {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
     $guestUser = if ($credential.UserName.Contains("\")) { $credential.UserName.Split("\")[-1] } else { $credential.UserName }
     $guestAgent = "$GuestRepoPath\demo\agent_session.py"
-    $marker = "playwright-glasshouse-" + [Guid]::NewGuid().ToString()
 
-    # Run inside the Windows guest so the driver/browser are actually present in the VM dump.
-    # The synthetic marker also leaves a clear Playwright attribution token in the driver command line.
-    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $GuestRepoPath, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $marker) -ScriptBlock {
-        param($VBox, $VM, $GuestPy, $User, $Password, $GuestRepo, $Agent, $Url, $Hold, $Log, $Marker)
+    # Run inside the Windows guest so the driver/browser are actually present
+    # in the VM dump.  The agent command line is deliberately UNLABELLED: no
+    # planted marker and no debugging flags.  A successful run must therefore
+    # prove selection through process relationships and recovered protocol
+    # evidence, not through a tagged argv.  -BrowserDebugPort is an opt-in
+    # exception for exercising the netscan listener correlation.
+    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
+        param($VBox, $VM, $GuestPy, $User, $Password, $Agent, $Url, $Hold, $Log, $DebugPort)
+        $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
+        if ($DebugPort -gt 0) { $agentArgs += @("--browser-debug-port", $DebugPort) }
         $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password `
-            --wait-exit --wait-stdout --wait-stderr -- $Agent --url $Url --marker $Marker --remote-debugging-port 0 --hold-seconds $Hold 2>&1
+            --wait-exit --wait-stdout --wait-stderr -- $Agent @agentArgs 2>&1
         $code = $LASTEXITCODE
         $output | Out-File -FilePath $Log -Encoding utf8
         if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
@@ -102,12 +108,18 @@ try {
     }
     $bySource = $records | Group-Object source | Sort-Object Name
     $byRole = $records | Group-Object role | Sort-Object Name
+    $markerText = "(not recovered from agent output)"
+    if (Test-Path $agentLog) {
+        $markerLine = @(Get-Content $agentLog | Where-Object { $_ -match '^Canary marker:' }) | Select-Object -First 1
+        if ($markerLine) { $markerText = ("$markerLine" -replace '^Canary marker:\s*', '') }
+    }
     $summary = [System.Collections.Generic.List[string]]::new()
     $summary.Add("# Glasshouse Windows validation run")
     $summary.Add("")
     $summary.Add("- Run: $RunName")
     $summary.Add("- VM: $VmName")
-    $summary.Add("- Synthetic marker: $marker")
+    $summary.Add("- Controller: unlabelled python.exe agent (no planted markers or debugging flags on its command line)")
+    $summary.Add("- Canary marker (entered into the page only; never on a command line): $markerText")
     $summary.Add("- Core: mem.elf")
     $summary.Add("- JSONL records: $($records.Count)")
     $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")

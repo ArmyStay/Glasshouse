@@ -8,7 +8,8 @@ import re
 BROWSER_NAMES = frozenset({
     "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe",
     "vivaldi.exe", "chromium.exe", "firefox.exe", "comet.exe", "atlas.exe",
-    "msedgewebview2.exe", "electron.exe",
+    "msedgewebview2.exe", "electron.exe", "headless_shell.exe",
+    "chrome-headless-shell.exe", "chromium-headless-shell.exe",
 })
 RUNTIME_NAMES = frozenset({
     "node.exe", "python.exe", "pythonw.exe", "py.exe", "powershell.exe",
@@ -18,6 +19,58 @@ CONTROLLER_MARKERS = (
     "playwright", "ms-playwright", "puppeteer", "selenium", "webdriver", "browser-use",
     "stagehand", "skyvern", "claude", "cursor", "windsurf", "remote-debugging", "cdp",
 )
+
+
+def image_from_command(command: str) -> str:
+    """Best-effort argv[0] image name from a Windows command line.
+
+    ``EPROCESS.ImageFileName`` holds only 15 bytes, so names like
+    ``msedgewebview2.exe`` arrive truncated.  The PEB command line carries
+    the full path; unquoted paths with spaces are recovered by extending the
+    first token through the first ``.exe``.
+    """
+    cmd = (command or "").strip()
+    if not cmd:
+        return ""
+    if cmd.startswith('"'):
+        end = cmd.find('"', 1)
+        token = cmd[1:end] if end > 0 else cmd[1:]
+    else:
+        exe = cmd.lower().find(".exe")
+        token = cmd[: exe + 4] if 0 <= exe <= 260 else cmd.split(" ", 1)[0]
+    return token.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+
+
+def _names_consistent(kernel_name: str, cmd_name: str) -> bool:
+    """True when the kernel name is a truncation of the command-line name (or equal)."""
+    if not kernel_name or not cmd_name:
+        return True
+    return cmd_name.startswith(kernel_name) or kernel_name.startswith(cmd_name)
+
+
+def derive_child_signals(children: "Iterable[Tuple[str, str]]") -> List[str]:
+    """Evidence signals from spawned children of a process.
+
+    A runtime that spawned a browser carrying a debug transport (or another
+    controller) drove that browser: this is what selects an *unlabelled*
+    ``python.exe run_agent.py`` whose own command line says nothing.
+    """
+    signals: List[str] = []
+    for name, command in children:
+        child_image = image_from_command(command) or (name or "").lower().rsplit("\\", 1)[-1]
+        child_command = (command or "").lower()
+        if child_image in BROWSER_NAMES:
+            if "--remote-debugging-port" in child_command or "--remote-debugging-pipe" in child_command:
+                signals.append("child_browser_debug_transport")
+            else:
+                signals.append("child_is_browser")
+        for marker in CONTROLLER_MARKERS:
+            if marker == "cdp":
+                if re.search(r"(?<![a-z0-9])cdp(?![a-z0-9])", child_command) and "child_marker:cdp" not in signals:
+                    signals.append("child_marker:cdp")
+            elif marker in child_command and "child_marker:" + marker not in signals:
+                signals.append("child_marker:" + marker)
+    return signals
 
 
 @dataclass(frozen=True)
@@ -47,25 +100,37 @@ def classify_process(
     scope: str = "auto",
     parent_name: Optional[str] = None,
     parent_command: str = "",
+    child_signals: Optional[List[str]] = None,
 ) -> ProcessClassification:
-    """Return a transparent coarse role, selection, and parent evidence.
+    """Return a transparent coarse role, selection, and parent/child evidence.
 
     Parent relationships strengthen attribution but never erase their evidence:
-    the child role is still reported with explicit parent flags.
+    the child role is still reported with explicit parent flags.  The kernel
+    ``ImageFileName`` is authoritative but truncated to 15 bytes, so the
+    command line's argv[0] is used to recover full image names; when the two
+    disagree beyond truncation, that mismatch is itself evidence (the PEB
+    command line is writable by the process).
     """
     image = (name or "").lower().rsplit("\\", 1)[-1]
+    cmd_image = image_from_command(command)
     parent_image = (parent_name or "").lower().rsplit("\\", 1)[-1]
     lower = (command or "").lower()
     evidence: List[str] = []
-    is_browser = image in BROWSER_NAMES
-    is_firefox = image == "firefox.exe"
-    is_runtime = image in RUNTIME_NAMES
+    is_browser = image in BROWSER_NAMES or cmd_image in BROWSER_NAMES
+    is_firefox = image == "firefox.exe" or cmd_image == "firefox.exe"
+    is_runtime = image in RUNTIME_NAMES or cmd_image in RUNTIME_NAMES
     if is_browser:
         evidence.append("browser_image_name")
         if is_firefox:
             evidence.append("browser_unparsed:firefox")
+        if image not in BROWSER_NAMES and cmd_image in BROWSER_NAMES:
+            evidence.append("browser_cmdline_image_name")
     if is_runtime:
         evidence.append("runtime_image_name")
+    if len(image) >= 15 and cmd_image.startswith(image[:15]):
+        evidence.append("kernel_image_name_truncated")
+    elif not _names_consistent(image, cmd_image) and cmd_image:
+        evidence.append("cmdline_image_mismatch")
 
     has_debug_port = "--remote-debugging-port" in lower
     has_debug_pipe = "--remote-debugging-pipe" in lower
@@ -85,10 +150,17 @@ def classify_process(
     if parent_is_runtime:
         evidence.append("parent_is_runtime")
     evidence.extend("parent_marker:" + marker for marker in parent_markers)
+    child_signals = list(child_signals or ())
+    evidence.extend(child_signals)
+    # "child_is_browser" alone is weak (shells launch browsers too); a debug
+    # transport or controller marker in a child is strong, and a runtime
+    # spawning anything browser-shaped is still worth scanning.
+    strong_child_signals = [signal for signal in child_signals if signal != "child_is_browser"]
+    child_selected = bool(strong_child_signals) or (is_runtime and bool(child_signals))
 
     if is_browser:
         role = "browser"
-    elif is_runtime and (markers or parent_is_browser):
+    elif is_runtime and (markers or parent_is_browser or child_signals):
         role = "controller"
     elif markers or has_debug_arg:
         role = "uncertain"
@@ -107,9 +179,9 @@ def classify_process(
     elif scope == "browsers":
         selected = role == "browser"
     elif scope == "controllers":
-        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser)) or parent_runtime_controller
+        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected)) or parent_runtime_controller
     else:
         selected = role in ("browser", "controller", "uncertain") and bool(
-            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller
+            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected
         )
     return ProcessClassification(role, selected, evidence)

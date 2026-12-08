@@ -3,6 +3,12 @@
 This module deliberately calls its output *co-occurrence findings*. Memory
 addresses are locations, not timestamps; nearby offsets do not prove that one
 action happened before another or that a later request carried the data read.
+
+State is kept per (process, session): activity in one browser tab or CDP
+session must not complete a sequence started in another.  Origins are compared
+by *site* (registrable domain), because ``www.x -> api.x`` is not a new
+destination, and subframe navigations (ads, iframes) never complete the
+sequence.  Each sensitive read yields at most one finding.
 """
 from __future__ import annotations
 
@@ -19,6 +25,8 @@ class EvidenceRecord:
     process: str
     offset: int
     action: Action
+    #: VAD region the record was recovered from, when the scanner knew it.
+    region: Optional[object] = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,7 @@ class RuleFinding:
     confidence: float
     caveat: str
     timestamp_ms: Optional[int] = None
+    session: str = ""
 
     @property
     def evidence_offsets(self) -> Tuple[int, ...]:
@@ -51,7 +60,42 @@ def _origin(value: str) -> str:
         return ""
 
 
+#: Common second-level registry labels under ccTLDs (example.co.uk etc.).
+_MULTI_LABEL_SUFFIXES = frozenset({
+    "co", "com", "org", "net", "gov", "ac", "edu", "ne", "or", "go", "gob",
+    "gen", "firm", "ind", "web", "sch", "ltd", "plc",
+})
+
+
+def _site(value: str) -> str:
+    """Registrable-domain approximation of a URL host, or empty.
+
+    ``www.shop.example`` and ``api.shop.example`` share a site; an unrelated
+    registrable domain does not.  A small suffix list handles common
+    multi-label ccTLDs; the result is a heuristic label, not a public-suffix
+    database lookup.
+    """
+    try:
+        parts = urlsplit(value)
+    except (ValueError, TypeError):
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return ""
+    labels = parts.hostname.lower().split(".")
+    if len(labels) >= 3 and labels[-2] in _MULTI_LABEL_SUFFIXES:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:]) if len(labels) >= 2 else labels[0]
+
+
+def _same_site(left: str, right: str) -> bool:
+    return bool(left) and left == right
+
+
 def _sensitive_access(action: Action) -> bool:
+    # A command with a paired error response was denied: an attempt, not a
+    # successful read, so it must not complete a sensitive-access sequence.
+    if action.outcome == "error":
+        return False
     if action.kind in (Kind.READ_COOKIES, Kind.READ_STORAGE):
         return True
     return action.kind == Kind.EVALUATE and bool(
@@ -69,64 +113,122 @@ def _network_request(action: Action) -> bool:
     return bool(_origin(action.target))
 
 
-def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[RuleFinding]:
-    """Use real protocol wall times to find a sensitive read followed by a new origin.
+def _finding_confidence(base: float, evidence: Tuple[EvidenceRecord, ...]) -> float:
+    """Score confidence on corroboration, not on 'the method name is known'.
 
-    Records without wall-clock timestamps are skipped. Unlike the address-span
-    heuristic below, this rule has an observed ordering signal, but still does
-    not prove that the new request contains the sensitive data.
+    Evidence from several distinct VAD regions is independent corroboration;
+    a single region could hold one planted block of hostile page content.
+    File-backed regions (page cache, mapped files) weaken the score further.
     """
-    by_pid = {}
-    for record in records:
-        if record.action.timestamp_ms is not None:
-            by_pid.setdefault(record.pid, []).append(record)
+    if not evidence:
+        return 0.0
+    regions = []
+    file_backed = False
+    for record in evidence:
+        region = getattr(record, "region", None)
+        if region is None:
+            regions.append(None)
+        else:
+            regions.append((int(getattr(region, "start", 0)), int(getattr(region, "size", 0))))
+            if getattr(region, "path", ""):
+                file_backed = True
+    known = [item for item in regions if item is not None]
+    diversity = len(set(known)) / len(evidence) if known else 1.0
+    factor = 0.7 + 0.3 * diversity
+    if file_backed:
+        factor *= 0.6
+    return round(base * factor, 2)
 
-    findings = []
-    caveat = (
-        "Ordered by wall-clock timestamps carried by recovered protocol records; "
-        "this does not prove causation or that sensitive data was transmitted."
+
+def _new_origin_finding(rule_id: str, pid: int, process: str, evidence, timestamp_ms, caveat, base_confidence) -> RuleFinding:
+    evidence_tuple = tuple(sorted(evidence, key=lambda item: item.offset))
+    return RuleFinding(
+        rule_id=rule_id,
+        pid=pid,
+        process=process,
+        evidence=evidence_tuple,
+        risk=Risk.MEDIUM,
+        confidence=_finding_confidence(base_confidence, evidence_tuple),
+        caveat=caveat,
+        timestamp_ms=timestamp_ms,
     )
-    for pid, process_records in by_pid.items():
-        ordered = sorted(process_records, key=lambda item: (item.action.timestamp_ms, item.offset))
-        current_origin = ""
-        prior_navigation = None
-        sensitive_read = None
-        for record in ordered:
-            action = record.action
-            origin = _origin(action.target)
-            if action.kind == Kind.NAVIGATE and origin:
-                if sensitive_read is not None and current_origin and origin != current_origin:
-                    evidence = tuple(sorted((prior_navigation, sensitive_read, record), key=lambda item: item.offset))
-                    findings.append(RuleFinding(
-                        rule_id="new_origin_after_sensitive",
-                        pid=pid,
-                        process=record.process,
-                        evidence=evidence,
-                        risk=Risk.MEDIUM,
-                        confidence=.65,
-                        caveat=caveat,
-                        timestamp_ms=action.timestamp_ms,
+
+
+def _walk_sequence(ordered, pid, caveat, base_confidence):
+    """Walk one ordered sequence of records for the new-origin pattern."""
+    findings = []
+    current_site = ""
+    prior_navigation = None
+    sensitive_read = None
+    for record in ordered:
+        action = record.action
+        site = _site(action.target)
+        if action.kind == Kind.NAVIGATE:
+            if "subframe" in action.flags:
+                continue
+            if site:
+                if sensitive_read is not None and current_site and not _same_site(site, current_site):
+                    findings.append(_new_origin_finding(
+                        "new_origin_after_sensitive", pid, record.process,
+                        (prior_navigation, sensitive_read, record), action.timestamp_ms,
+                        caveat, base_confidence,
                     ))
                     # One alert per sensitive-read episode; reset at the new page.
                     sensitive_read = None
-                current_origin = origin
+                current_site = site
                 prior_navigation = record
-            elif _sensitive_access(action) and current_origin:
-                sensitive_read = record
-            elif _network_request(action) and sensitive_read is not None and current_origin:
-                if origin and origin != current_origin:
-                    evidence = tuple(sorted((prior_navigation, sensitive_read, record), key=lambda item: item.offset))
-                    findings.append(RuleFinding(
-                        rule_id="new_origin_after_sensitive",
-                        pid=pid,
-                        process=record.process,
-                        evidence=evidence,
-                        risk=Risk.MEDIUM,
-                        confidence=.65,
-                        caveat=caveat,
-                        timestamp_ms=action.timestamp_ms,
-                    ))
-                    sensitive_read = None
+        elif _sensitive_access(action) and current_site:
+            sensitive_read = record
+        elif _network_request(action) and sensitive_read is not None and current_site:
+            if site and not _same_site(site, current_site):
+                findings.append(_new_origin_finding(
+                    "new_origin_after_sensitive", pid, record.process,
+                    (prior_navigation, sensitive_read, record), action.timestamp_ms,
+                    caveat, base_confidence,
+                ))
+                sensitive_read = None
+    return findings
+
+
+def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[RuleFinding]:
+    """Use protocol ordering signals to find a sensitive read followed by a new site.
+
+    Wall-clock timestamps are the primary order.  When a (process, session)
+    group has no timestamps at all, client-assigned CDP message ids provide a
+    weaker order for raw CDP commands (ids are assigned at send time).  State
+    is kept per (process, session): a navigation in an unrelated tab or session
+    does not complete a sequence, and subframe navigations do not update the
+    state.  Unlike the address-span heuristic below, this rule has an observed
+    ordering signal, but still does not prove that the new request contains
+    the sensitive data.
+    """
+    by_group = {}
+    for record in records:
+        action = record.action
+        if action.timestamp_ms is not None or action.message_id is not None:
+            by_group.setdefault((record.pid, action.session), []).append(record)
+
+    findings = []
+    caveat_ts = (
+        "Ordered by wall-clock timestamps carried by recovered protocol records; "
+        "this does not prove causation or that sensitive data was transmitted."
+    )
+    caveat_id = (
+        "Ordered by client-assigned CDP message ids recovered from memory; "
+        "this does not prove wall-clock order or causation."
+    )
+    for (pid, session), process_records in by_group.items():
+        stamped = sorted(
+            (r for r in process_records if r.action.timestamp_ms is not None),
+            key=lambda item: (item.action.timestamp_ms, item.offset),
+        )
+        findings.extend(_walk_sequence(stamped, pid, caveat_ts, 0.65))
+        if not stamped:
+            by_id = sorted(
+                (r for r in process_records if r.action.message_id is not None),
+                key=lambda item: (item.action.message_id, item.offset),
+            )
+            findings.extend(_walk_sequence(by_id, pid, caveat_id, 0.5))
     findings.sort(key=lambda item: (item.pid, item.evidence_offsets))
     return findings
 
@@ -134,57 +236,60 @@ def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[R
 def find_possible_sensitive_transfer(
     records: Iterable[EvidenceRecord], max_offset_span: int = 16 * 1024 * 1024
 ) -> List[RuleFinding]:
-    """Find close-in-memory navigation, sensitive-read, and cross-origin requests.
+    """Find close-in-memory navigation, sensitive-read, and cross-site requests.
 
-    A finding needs all three categories in the same process and within a
-    bounded virtual-address span. The network URL must differ in origin from a
-    recovered navigation URL. This is a review lead, not a temporal sequence
-    or proof of exfiltration.
+    A finding needs all three categories in the same process and session and
+    within a bounded virtual-address span.  The network URL must differ in
+    site from a recovered navigation URL.  At most one finding is emitted per
+    sensitive read (the closest navigation and a representative request), so
+    output is bounded by the number of sensitive reads.  This is a review
+    lead, not a temporal sequence or proof of exfiltration.
     """
     if max_offset_span < 0:
         raise ValueError("max_offset_span must be non-negative")
-    by_pid = {}
+    by_group = {}
     for record in records:
-        by_pid.setdefault(record.pid, []).append(record)
+        by_group.setdefault((record.pid, record.action.session), []).append(record)
 
     findings = []
-    emitted = set()
     caveat = (
         "Co-located memory records only; offsets are not timestamps. This does "
         "not establish action order, causation, or data transfer."
     )
-    for pid, process_records in by_pid.items():
+    for (pid, session), process_records in by_group.items():
         process_records.sort(key=lambda item: item.offset)
         navs = [r for r in process_records if r.action.kind == Kind.NAVIGATE and _origin(r.action.target)]
         sensitive = [r for r in process_records if _sensitive_access(r.action)]
         requests = [r for r in process_records if _network_request(r.action)]
+        if not navs or not sensitive or not requests:
+            continue
         for secret in sensitive:
-            nearby = [r for r in process_records if abs(r.offset - secret.offset) <= max_offset_span]
-            nearby_navs = [r for r in navs if r in nearby]
-            nearby_requests = [r for r in requests if r in nearby]
+            lo, hi = secret.offset - max_offset_span, secret.offset + max_offset_span
+            nearby_navs = [r for r in navs if lo <= r.offset <= hi]
             if not nearby_navs:
                 continue
-            navigation_origins = {_origin(item.action.target) for item in nearby_navs}
-            for request in nearby_requests:
-                request_origin = _origin(request.action.target)
-                if not request_origin or request_origin in navigation_origins:
-                    continue
-                # Keep a compact, reproducible evidence set: the closest nav
-                # and a single cross-origin request around this sensitive read.
-                nav = min(nearby_navs, key=lambda item: abs(item.offset - secret.offset))
-                key = (pid, nav.offset, secret.offset, request.offset)
-                if key in emitted:
-                    continue
-                emitted.add(key)
-                evidence = tuple(sorted((nav, secret, request), key=lambda item: item.offset))
-                findings.append(RuleFinding(
-                    rule_id="possible_sensitive_cross_origin_activity",
-                    pid=pid,
-                    process=secret.process,
-                    evidence=evidence,
-                    risk=Risk.MEDIUM,
-                    confidence=0.45,
-                    caveat=caveat,
-                ))
+            navigation_sites = {_site(item.action.target) for item in nearby_navs}
+            nearby_requests = [r for r in requests if lo <= r.offset <= hi]
+            # One grouped finding per sensitive read: keep the closest
+            # navigation and the closest request that leaves the known sites.
+            cross_site = [
+                r for r in nearby_requests
+                if _site(r.action.target) and _site(r.action.target) not in navigation_sites
+            ]
+            if not cross_site:
+                continue
+            nav = min(nearby_navs, key=lambda item: abs(item.offset - secret.offset))
+            request = min(cross_site, key=lambda item: abs(item.offset - secret.offset))
+            evidence = tuple(sorted((nav, secret, request), key=lambda item: item.offset))
+            findings.append(RuleFinding(
+                rule_id="possible_sensitive_cross_origin_activity",
+                pid=pid,
+                process=secret.process,
+                evidence=evidence,
+                risk=Risk.MEDIUM,
+                confidence=_finding_confidence(0.45, evidence),
+                caveat=caveat,
+                session=session,
+            ))
     findings.sort(key=lambda item: (item.pid, item.evidence_offsets))
     return findings

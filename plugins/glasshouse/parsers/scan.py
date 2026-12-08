@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator, Optional, Sequence
+from typing import Callable, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from .jsonstream import JsonObjectFinder
 from .model import Action
-from . import cdp, playwright
+from . import anchors, cdp, mcp, playwright
 
 
 @dataclass(frozen=True)
@@ -15,6 +15,7 @@ class Region:
     size: int
     private: bool = True
     path: str = ""
+    protection: str = ""
 
 
 @dataclass
@@ -22,6 +23,76 @@ class Hit:
     # Absolute address of the opening brace of the recovered JSON message.
     offset: int
     action: Action
+    # VAD region the message was recovered from (evidence provenance).
+    region: Optional[Region] = None
+
+
+def _looks_utf16le(data: bytes) -> int:
+    """Return the phase (0 or 1) of a plausible UTF-16LE ASCII run, else -1.
+
+    .NET, Java and PowerShell heaps store protocol messages as UTF-16LE.
+    Detection samples the head of the chunk: paired ASCII code units leave
+    their high byte zero.
+    """
+    sample = data[:8192]
+    if len(sample) < 32:
+        return -1
+    best_phase, best_score = -1, 0.0
+    for phase in (0, 1):
+        lows, highs = sample[phase::2], sample[phase + 1 :: 2]
+        count = min(len(lows), len(highs))
+        if count < 16:
+            continue
+        good = 0
+        for low, high in zip(lows[:count], highs[:count]):
+            if high == 0 and (0x20 <= low < 0x7F or low in (0x09, 0x0A, 0x0D)):
+                good += 1
+        score = good / count
+        if score > best_score:
+            best_phase, best_score = phase, score
+    return best_phase if best_score >= 0.6 else -1
+
+
+def _expand_utf16le(data: bytes, phase: int) -> bytes:
+    """Collapse UTF-16LE code units to a UTF-8-safe workspace.
+
+    ASCII units pass through one byte per unit, so JSON structure and
+    ``\\uXXXX`` escapes survive; non-ASCII units become ``?`` placeholders
+    (the map back to source offsets stays uniform).  Control characters are
+    kept: the JSON decoder rejects them inside strings anyway, exactly as it
+    would for the unexpanded bytes.
+    """
+    out = bytearray(data[:phase])
+    body = data[phase:]
+    n = (len(body) // 2) * 2
+    lows, highs = body[:n:2], body[1:n:2]
+    if highs.count(0) == len(highs):
+        out += lows
+    else:
+        block = 4096
+        for base in range(0, len(lows), block):
+            low_block, high_block = lows[base : base + block], highs[base : base + block]
+            if high_block.count(0) == len(high_block):
+                out += low_block
+            else:
+                for low, high in zip(low_block, high_block):
+                    out.append(low if high == 0 else 0x3F)
+    out += body[n:]
+    return bytes(out)
+
+
+def _utf16_map(phase: int, n: int):
+    """Map workspace offsets back to chunk offsets for _expand_utf16le."""
+    half = n // 2
+
+    def src(index: int) -> int:
+        if index < phase:
+            return index
+        if index < phase + half:
+            return phase + 2 * (index - phase)
+        return index + half
+
+    return src
 
 
 class MemoryScanner:
@@ -43,7 +114,7 @@ class MemoryScanner:
         if max_scan < 0:
             raise ValueError("max_scan must be non-negative")
         self.read, self.regions = read, list(regions)
-        self.parsers = list(parsers or (cdp, playwright))
+        self.parsers = list(parsers or (cdp, playwright, cdp.responses, mcp))
         self.chunk_size, self.overlap = chunk_size, overlap
         # Kept as a diagnostic threshold for compatibility; it never suppresses scanning.
         self.max_region, self.max_scan = max_region, max_scan
@@ -51,7 +122,7 @@ class MemoryScanner:
         self.stats = {}
 
     def scan(self) -> Iterator[Hit]:
-        parser_names = {parser: getattr(parser, "NAME", parser.__name__.rsplit(".", 1)[-1]) for parser in self.parsers}
+        parser_names = {parser: (getattr(parser, "NAME", None) or parser.__name__.rsplit(".", 1)[-1]) for parser in self.parsers}
         self.stats = {
             "regions_scanned": 0,
             "regions_over_max_region": 0,
@@ -106,13 +177,31 @@ class MemoryScanner:
                 newly_covered = max(0, min(rel + actual_len, budget) - max(rel, covered_until))
                 self.stats["bytes_scanned"] += newly_covered
                 covered_until = max(covered_until, rel + actual_len)
+                chunk_base = region.start + rel
+                # .NET/Java/PowerShell heaps store messages as UTF-16LE;
+                # collapse those chunks to an ASCII workspace with a map back
+                # to source offsets, so every anchor and the JSON recovery
+                # walk see one representation.
+                map_src = None
+                phase = _looks_utf16le(data)
+                if phase >= 0:
+                    body_len = (len(data) - phase) // 2 * 2
+                    data = _expand_utf16le(data, phase)
+                    map_src = _utf16_map(phase, body_len)
                 # Keep backward recovery consistent with the JSON length cap.
                 finder = JsonObjectFinder(data, max_back=1 * 1024 * 1024, max_len=1 * 1024 * 1024)
                 playwright_ranges = []
                 parsers = sorted(self.parsers, key=lambda parser: 0 if parser is playwright else 1)
                 for parser in parsers:
                     parser_name = parser_names[parser]
+                    matches = {}
                     for match in parser.ANCHOR.finditer(data):
+                        matches[(match.start(), match.end())] = match
+                    evaded = getattr(parser, "ANCHOR_EVADED", None)
+                    if evaded is not None:
+                        for match in anchors.evaded_matches(evaded, data):
+                            matches.setdefault((match.start(), match.end()), match)
+                    for match in sorted(matches.values(), key=lambda item: item.start()):
                         self.stats["candidate_anchors"][parser_name] += 1
                         try:
                             found = finder.find(match.start(), levels=parser.LEVELS)
@@ -124,7 +213,7 @@ class MemoryScanner:
                             self.stats["rejected_candidates"][parser_name] += 1
                             continue
                         start, end, obj = found
-                        absolute_start = region.start + rel + start
+                        absolute_start = chunk_base + (map_src(start) if map_src is not None else start)
                         if parser is playwright:
                             metadata = obj.get("metadata") if isinstance(obj, dict) else None
                             if isinstance(metadata, dict) and isinstance(metadata.get("apiName"), str):
@@ -148,6 +237,5 @@ class MemoryScanner:
                         seen.add(absolute_start)
                         self.stats["hits"] += 1
                         self.stats["hits_by_parser"][parser_name] += 1
-                        yield Hit(absolute_start, action)
+                        yield Hit(absolute_start, action, region)
                 rel += step
-                next_rel = rel + step

@@ -10,13 +10,15 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.renderers import format_hints
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
-from volatility3.plugins.windows import cmdline, netscan, pslist
+from volatility3.plugins.windows import cmdline, netscan, pslist, psscan, vadinfo
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
 from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
-from volatility3.plugins.glasshouse.parsers.attribution import classify_process
+from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
+from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
+from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
 
 def aggregate_hits(hits, all_hits=False):
@@ -32,6 +34,16 @@ def aggregate_hits(hits, all_hits=False):
     return list(counts.values())
 
 
+def _is_loopback(address) -> bool:
+    """Any loopback form: 127.0.0.0/8, ::1, IPv4-mapped ::ffff:127.x.x.x."""
+    text = str(address).strip().lower()
+    if text in ("localhost", "::1", "0:0:0:0:0:0:0:1"):
+        return True
+    if text.startswith("::ffff:"):
+        text = text[7:]
+    return text.startswith("127.")
+
+
 class ControlPlane(interfaces.plugins.PluginInterface):
     """Scan likely browser and controller processes, returning normalized events."""
     _required_framework_version = (2, 0, 0)
@@ -45,6 +57,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.ListRequirement(name="pid", description="Limit to these process IDs", element_type=int, optional=True),
             requirements.ChoiceRequirement(name="scope", description="Processes to scan", choices=["auto", "browsers", "controllers", "all"], default="auto", optional=True),
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
+            requirements.BooleanRequirement(name="dead-processes", description="Include terminated-but-unreclaimed processes found by pool scan (psscan)", default=True, optional=True),
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
             requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
@@ -57,20 +70,46 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         ]
 
     def _candidates(self):
-        kernel = self.context.modules[self.config["kernel"]]
+        kernel_name = self.config["kernel"]
         pid_filter = pslist.PsList.create_pid_filter(self.config.get("pid", None))
         scope = self.config.get("scope", "auto")
         try:
             processes = list(pslist.PsList.list_processes(
-                context=self.context, kernel_module_name=self.config["kernel"], filter_func=lambda _proc: False
+                context=self.context, kernel_module_name=kernel_name, filter_func=lambda _proc: False
             ))
         except Exception as exc:
             vollog.warning("Glasshouse process enumeration failed (%s)", type(exc).__name__)
             return
 
+        # Short-lived agent scripts have often exited by capture time; pool
+        # scanning (psscan) still finds their EPROCESS objects.
+        rows = []
+        seen_offsets = set()
+        psscan_only_pids = set()
+        for proc in processes:
+            rows.append((proc, True))
+            try:
+                seen_offsets.add(int(proc.vol.offset))
+            except Exception:
+                pass
+        if self.config.get("dead-processes", True):
+            try:
+                for proc in psscan.PsScan.scan_processes(self.context, kernel_name):
+                    try:
+                        offset = int(proc.vol.offset)
+                    except Exception:
+                        continue
+                    if offset in seen_offsets:
+                        continue
+                    seen_offsets.add(offset)
+                    rows.append((proc, False))
+            except Exception as exc:
+                vollog.warning("Glasshouse psscan unavailable (%s); terminated processes not enumerated", type(exc).__name__)
+
         process_rows = []
         by_pid = {}
-        for proc in processes:
+        children = {}
+        for proc, alive in rows:
             try:
                 pid = int(proc.UniqueProcessId)
             except Exception as exc:
@@ -82,7 +121,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 name = "unknown.exe"
                 vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
             try:
-                command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
+                command = cmdline.CmdLine.get_cmdline(self.context, kernel_name, proc) or ""
             except Exception as exc:
                 command = ""
                 vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
@@ -90,21 +129,38 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 parent_pid = int(proc.InheritedFromUniqueProcessId)
             except Exception:
                 parent_pid = None
+            if not alive:
+                psscan_only_pids.add(pid)
             row = (proc, pid, name, command, parent_pid)
             process_rows.append(row)
-            by_pid[pid] = row
+            by_pid.setdefault(pid, row)
+            if parent_pid is not None:
+                children.setdefault(parent_pid, []).append((name, command))
 
         for proc, pid, name, command, parent_pid in process_rows:
             if pid_filter(proc):
                 continue
             parent = by_pid.get(parent_pid)
             parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
-            classification = classify_process(name, command, scope, parent_name, parent_command)
+            child_signals = derive_child_signals(children.get(pid, []))
+            classification = classify_process(name, command, scope, parent_name, parent_command, child_signals=child_signals)
             if classification.selected:
-                yield proc, pid, name, command, classification.role, classification.evidence
+                evidence = list(classification.evidence)
+                if pid in psscan_only_pids:
+                    evidence.append("not_in_active_process_list")
+                yield proc, pid, name, command, classification.role, evidence
 
     def _network_actions(self, browser_pids, process_info):
-        """Report only sockets explicitly correlated to a CDP debug port."""
+        """Correlate netscan sockets with browser remote-debugging activity.
+
+        Volatility emits listening sockets as bare ``_TCP_LISTENER`` objects
+        and only endpoints as ``_TCP_ENDPOINT`` (which subclass the listener
+        type), so both pools must be read.  A browser-owned listener with no
+        debugging flag at all is itself evidence: tools like CDP-Enable-BOF
+        turn CDP on inside a running browser at runtime, leaving the socket
+        but no command-line flag (and Chrome 136+ ignores the flag for the
+        default profile anyway).
+        """
         kernel_name = self.config["kernel"]
         try:
             table = netscan.NetScan.create_netscan_symbol_table(self.context, kernel_name, self.config_path)
@@ -117,84 +173,143 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         dynamic_port_pids = set()
         for pid, (_name, command) in browser_pids.items():
             declared = [int(value) for value in re.findall(
-                r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", command.lower()
+                r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", (command or "").lower()
             )]
             expected_ports.update(port for port in declared if port > 0)
             if 0 in declared:
                 dynamic_port_pids.add(pid)
 
-        # A fixed declared port is exact evidence. Port zero asks Chromium to
+        # A fixed declared port is exact evidence.  Port zero asks Chromium to
         # bind an ephemeral listener, so correlate that PID's listener first,
-        # then accept only loopback endpoints targeting the discovered port.
-        listeners = []
-        candidate_endpoints = []
+        # then accept endpoints targeting the discovered ports.
+        listeners = []             # (pid, local_addr, local_port, matched_flag)
+        inbound = []               # browser-owned sockets accepted on a correlated port
+        candidate_endpoints = []   # (pid, local_addr, local_port, remote_addr, remote_port, state)
         object_errors = 0
         for obj in objects:
             try:
-                if isinstance(obj, network._TCP_ENDPOINT):
-                    pid = int(obj.get_owner_pid())
-                    local_port = int(obj.LocalPort)
-                    remote_port = int(obj.RemotePort)
-                    local_addr = obj.get_local_address()
-                    remote_addr = obj.get_remote_address()
-                    try:
-                        state = str(obj.State.description).upper()
-                    except Exception:
-                        state = "UNKNOWN"
-                    if "LISTEN" in state and pid in browser_pids and (
-                        local_port in expected_ports or pid in dynamic_port_pids
-                    ):
+                is_endpoint = isinstance(obj, network._TCP_ENDPOINT)
+                if not is_endpoint and not isinstance(obj, network._TCP_LISTENER):
+                    continue
+                pid = int(obj.get_owner_pid())
+                local_port = int(obj.LocalPort)
+                local_addr = obj.get_local_address()
+                if not is_endpoint:
+                    # Bare TcpL pool object: a listener with no endpoint record.
+                    if pid in browser_pids:
+                        listeners.append((pid, local_addr, local_port, None))
+                    continue
+                remote_port = int(obj.RemotePort)
+                remote_addr = obj.get_remote_address()
+                try:
+                    state = str(obj.State.description).upper()
+                except Exception:
+                    state = "UNKNOWN"
+                if "LISTEN" in state:
+                    if pid in browser_pids:
                         listeners.append((pid, local_addr, local_port, obj))
-                    elif (pid not in browser_pids
-                          and str(remote_addr) in ("127.0.0.1", "::1", "localhost")):
-                        candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
+                elif pid in browser_pids:
+                    # Accepted connection to a browser socket (e.g. a remote
+                    # client of a debug port bound to 0.0.0.0); scored below.
+                    inbound.append((pid, local_addr, local_port, remote_addr, remote_port, state))
+                elif pid not in browser_pids:
+                    candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
             except Exception:
                 object_errors += 1
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
-        correlated_ports = expected_ports | {port for _pid, _address, port, _obj in listeners}
+
+        def _matched(pid, port):
+            return port in expected_ports or pid in dynamic_port_pids
+
+        correlated_ports = set(expected_ports)
+        correlated_ports.update(port for pid, _address, port, _obj in listeners if _matched(pid, port))
         endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
+        inbound = [item for item in inbound if item[2] in correlated_ports]
 
         actions = []
-        for pid, address, port, _obj in listeners:
+        for pid, address, port, obj in listeners:
             display_address = str(address) if address is not None else "unknown"
+            if _matched(pid, port):
+                detail = ("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
+                          else "listener matches browser remote-debugging-port")
+                flags = ["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else [])
+                confidence = .55 if pid in dynamic_port_pids else .7
+            else:
+                detail = "browser-owned TCP listener with no matching --remote-debugging-port flag (possible in-process CDP enablement)"
+                flags = ["debug_port_listener", "no_debug_port_flag"]
+                confidence = .45
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_listener", Kind.NETWORK,
-                target=f"{display_address}:{port}",
-                detail=("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
-                        else "listener matches browser remote-debugging-port"),
-                risk=Risk.MEDIUM, flags=["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else []),
-                confidence=.55 if pid in dynamic_port_pids else .7,
+                target=f"{display_address}:{port}", detail=detail,
+                risk=Risk.MEDIUM, flags=flags, confidence=confidence,
+            )))
+        for pid, local_addr, local_port, remote_addr, remote_port, state in inbound:
+            actions.append((pid, browser_pids[pid][0], Action(
+                "network", "observation", "TCP.debug_client", Kind.NETWORK,
+                target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
+                detail=(f"connection to browser debug port from {remote_addr} ({state}); "
+                        f"covers remote clients of listeners bound to 0.0.0.0"),
+                risk=Risk.MEDIUM, flags=["debug_port_client", "inbound_debug_connection"], confidence=.65,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
-            process_name = process_info.get(pid, ("unknown.exe", "", "uncertain", []))[0]
+            process_name = process_info.get(pid, ("unknown.exe",))[0]
+            loopback = _is_loopback(remote_addr)
             actions.append((pid, process_name, Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
-                detail=f"loopback connection to browser debug port {remote_port} ({state})",
-                risk=Risk.MEDIUM, flags=["debug_port_client"], confidence=.65,
+                detail=(f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port {remote_port} ({state})"),
+                risk=Risk.MEDIUM,
+                flags=["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"]),
+                confidence=.65 if loopback else .5,
             )))
         return actions
+
+    @staticmethod
+    def _annotate_hit(hit):
+        """Score recovered hits on provenance, not only on 'method is known'.
+
+        A message carved from a file-backed region (page cache, hostile page
+        content ingested by an agent) is weaker evidence than one from a
+        private heap, and an RWX region is itself suspicious (malfind-style).
+        """
+        region = hit.region
+        action = hit.action
+        if region is None:
+            return
+        if region.path:
+            action.add_flag("file_backed_evidence")
+            action.confidence = round(action.confidence * 0.6, 2)
+        protection = (region.protection or "").upper()
+        if "EXECUTE" in protection and "WRITE" in protection:
+            action.add_flag("rwx_region", Risk.MEDIUM)
 
     def _scan_process(self, proc, pid, process_name):
         try:
             layer_name = proc.add_process_layer()
             layer = self.context.layers[layer_name]
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unscanned_bytes=unknown",
+            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unreadable_bytes=unknown",
                            pid, type(exc).__name__)
             return [], {}
         try:
             vad_root = proc.get_vad_root()
             vad_iter = iter(vad_root.traverse())
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unscanned_bytes=unknown",
+            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unreadable_bytes=unknown",
                            pid, type(exc).__name__)
             return [], {}
+        kernel = self.context.modules[self.config["kernel"]]
+        try:
+            protect_values = vadinfo.VadInfo.protect_values(self.context, layer_name, kernel.symbol_table_name)
+            winnt_protections = vadinfo.winnt_protections
+        except Exception:
+            protect_values, winnt_protections = None, None
         regions = []
         vad_errors = 0
         vad_error_bytes = 0
         vad_error_unknown_sizes = 0
+        unmapped_bytes = 0
         while True:
             try:
                 vad = next(vad_iter)
@@ -210,7 +325,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     path = str(vad.get_file_name())
                 except Exception:
                     path = ""
-                regions.append(Region(start, size, private, path))
+                protection = ""
+                if protect_values is not None:
+                    try:
+                        protection = str(vad.get_protection(protect_values, winnt_protections))
+                    except Exception:
+                        protection = ""
             except Exception:
                 vad_errors += 1
                 try:
@@ -221,6 +341,29 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         vad_error_unknown_sizes += 1
                 except Exception:
                     vad_error_unknown_sizes += 1
+                continue
+            # Scan only mapped ranges: layer.read(..., pad=True) would
+            # zero-fill unmapped and paged-out pages and count them as
+            # scanned (huge reserved VADs could waste gigabytes on padding).
+            # Unreadable pages are reported as unreadable, never as absent:
+            # they may live in the pagefile or compressed store.
+            segments = None
+            try:
+                segments = [(int(sub_offset), int(sub_length))
+                            for sub_offset, sub_length, _mapped, _mapped_length, _layer
+                            in layer.mapping(start, size, ignore_errors=True)]
+            except Exception:
+                segments = None
+            if segments is None:
+                segments = [(start, size)]
+            covered = 0
+            for seg_start, seg_length in segments:
+                if seg_length <= 0:
+                    continue
+                regions.append(Region(seg_start, seg_length, private, path, protection))
+                covered += seg_length
+            if covered < size:
+                unmapped_bytes += size - covered
         if vad_errors:
             vollog.warning(
                 "Glasshouse PID %d skipped VADs for unreadable metadata: count=%d known_bytes=%d unknown_size_count=%d",
@@ -228,12 +371,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             )
         max_region = max(1, int(self.config.get("max-region-mb", 512))) * 1024 * 1024
         max_scan = max(0, int(self.config.get("max-scan-mb", 2048))) * 1024 * 1024
-        scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=True), regions,
+        scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=False), regions,
                                 parsers=(cdp, playwright), max_region=max_region, max_scan=max_scan,
                                 include_shared=self.config.get("include-shared", False),
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
+        stats["bytes_unmapped"] = unmapped_bytes
+        if unmapped_bytes:
+            vollog.warning(
+                "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
+                pid, process_name, unmapped_bytes,
+            )
         if any(stats[key] for key in ("regions_over_max_region", "regions_skipped_invalid", "bytes_skipped_shared", "bytes_skipped_over_budget", "bytes_read_errors", "bytes_empty_reads", "finder_errors", "parser_errors")):
             vollog.warning(
                 "Glasshouse PID %d (%s) scan bytes: scanned=%d skipped_shared_bytes=%d skipped_budget_bytes=%d skipped_invalid_regions=%d invalid_region_bytes=%d read_error_bytes=%d empty_read_bytes=%d finder_errors=%d parser_errors=%d (large_vads=%d)",
@@ -249,6 +398,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         def generate():
             all_records = []
             evidence_records = []
+            collected = []
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
@@ -260,13 +410,34 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     for parser_name, value in scan_stats.get(key, {}).items():
                         stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
                 parser_exceptions += scan_stats.get("parser_errors", 0)
+                # Evidence for the rules keeps every recovered offset: the
+                # default aggregation hides duplicate offsets and a real
+                # co-location can disappear with them.
+                for hit in hits:
+                    self._annotate_hit(hit)
+                    evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                collected.append((pid, name, role, role_evidence, hits))
+            # Pair recovered responses with their commands before building
+            # rows: attempts without outcomes must not read as successes.
+            pair_responses(evidence_records)
+            correlate_agent_intent(evidence_records)
+            for pid, name, role, role_evidence, hits in collected:
+                offsets_by_key = {}
+                for hit in hits:
+                    offsets_by_key.setdefault(hit.action.key(), []).append(hit.offset)
                 for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
-                    evidence_records.append(EvidenceRecord(pid, name, hit.offset, action))
+                    if action.direction == "response":
+                        continue
+                    region = hit.region
                     record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
                               "action": action.kind.value, "method": action.method, "target": action.target, "detail": action.detail,
                               "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
-                              "session": action.session, "message_id": action.message_id, "source": action.source, "confidence": action.confidence}
+                              "offsets": offsets_by_key.get(action.key(), [hit.offset]),
+                              "region": ({"start": region.start, "size": region.size, "private": region.private,
+                                          "path": region.path, "protection": region.protection} if region is not None else None),
+                              "session": action.session, "message_id": action.message_id, "source": action.source,
+                              "outcome": action.outcome, "confidence": action.confidence}
                     all_records.append(record)
             if self.config.get("stats", False):
                 for parser_name in ("cdp", "playwright"):
