@@ -1,0 +1,56 @@
+[CmdletBinding()]
+param(
+    [string]$Python = "python",
+    [int]$CanaryPort = 8765
+)
+$ErrorActionPreference = "Stop"
+$failures = [System.Collections.Generic.List[string]]::new()
+
+$pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
+if (-not $pythonCommand) {
+    $failures.Add("MISSING: Python executable '$Python' was not found.")
+} else {
+    $version = & $pythonCommand.Source -c "from importlib.metadata import version; print(version('volatility3'))" 2>$null
+    if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "2.28.2") {
+        $failures.Add("MISSING: Python cannot import volatility3 distribution 2.28.2 (the PyPI package version corresponding to Volatility 3 framework 2.28.2).")
+    } else {
+        Write-Host "OK: volatility3 2.28.2 importable (Volatility 3 framework release 2.28.2)."
+    }
+}
+
+if (-not (Get-Command VBoxManage.exe -ErrorAction SilentlyContinue)) {
+    $failures.Add("MISSING: VBoxManage.exe is not on PATH.")
+} else {
+    Write-Host "OK: VBoxManage.exe found."
+}
+
+$listener = $null
+try {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $CanaryPort)
+    $listener.Start()
+    Write-Host "OK: Canary port $CanaryPort is free."
+} catch {
+    $failures.Add("MISSING: Canary port $CanaryPort is not free; stop the process using it.")
+} finally {
+    if ($listener) { $listener.Stop() }
+}
+
+if ($pythonCommand) {
+    $symbols = & $pythonCommand.Source -c "from volatility3.framework import constants; import os; print(os.path.join(constants.CACHE_PATH, 'symbols', 'windows'))" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $symbols)) {
+        $failures.Add("MISSING: Volatility symbols cache directory is unavailable; run Volatility once against a compatible Windows image to warm it.")
+    } else {
+        $cachedFiles = Get-ChildItem -Path $symbols -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cachedFiles) {
+            $failures.Add("MISSING: Volatility symbols cache is empty; run Volatility once against a compatible Windows image to warm it.")
+        } else {
+            Write-Host "OK: Volatility symbols cache contains cached files."
+        }
+    }
+}
+
+if ($failures.Count) {
+    foreach ($failure in $failures) { Write-Error $failure -ErrorAction Continue }
+    exit 1
+}
+Write-Host "Preflight passed."

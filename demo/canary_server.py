@@ -1,4 +1,5 @@
 """Serve a local-only, harmless browser-automation test page."""
+import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGE = b'''<!doctype html>
@@ -36,5 +37,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 if __name__ == "__main__":
-    print("Local canary page: http://127.0.0.1:8765 (Ctrl+C to stop)")
-    ThreadingHTTPServer(("127.0.0.1", 8765), Handler).serve_forever()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (use a VM-reachable host interface for guest access)")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    print(f"Local canary page: http://{args.host}:{args.port}/ (Ctrl+C to stop)")
+    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
