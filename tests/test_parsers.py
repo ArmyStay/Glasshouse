@@ -151,15 +151,30 @@ def test_scanner_counts_json_finder_failures(monkeypatch):
 
 
 def test_scanner_reports_skipped_regions_and_inaccessible_reads():
-    data = b'{"id":1,"method":"Page.navigate","params":{}}'
     def failing_read(offset, size):
         raise OSError("synthetic read failure")
     scanner = MemoryScanner(failing_read, [Region(0, 16), Region(16, 16, private=False), Region(32, 100)],
-                            max_region=32, include_shared=False, chunk_size=16, overlap=4)
+                            max_region=32, max_scan=64, include_shared=False, chunk_size=16, overlap=4)
     assert list(scanner.scan()) == []
-    assert scanner.stats["read_errors"] >= 1
-    assert scanner.stats["regions_skipped_shared"] == 1
-    assert scanner.stats["regions_skipped_large"] == 1
+    assert scanner.stats["bytes_read_errors"] >= 1
+    assert scanner.stats["bytes_skipped_shared"] == 16
+    assert scanner.stats["bytes_skipped_over_budget"] == 36
+
+
+def test_large_region_scans_until_per_region_budget():
+    message = b'{"id":91,"method":"Page.navigate","params":{}}'
+    chunk = 128
+    blob = b"X" * (chunk * 2) + message + b"Y" * (chunk - len(message))
+    region = Region(0, len(blob))
+    full = MemoryScanner(lambda o, n: blob[o:o+n], [region], chunk_size=chunk, overlap=0,
+                         max_region=chunk, max_scan=chunk * 3)
+    hits = list(full.scan())
+    assert len(hits) == 1 and hits[0].action.message_id == 91
+    assert full.stats["bytes_scanned"] == chunk * 3
+    limited = MemoryScanner(lambda o, n: blob[o:o+n], [region], chunk_size=chunk, overlap=0,
+                            max_region=chunk, max_scan=chunk * 2)
+    assert list(limited.scan()) == []
+    assert limited.stats["bytes_skipped_over_budget"] == chunk
 
 
 def test_local_canary_serves_page_without_external_resources():
@@ -189,4 +204,8 @@ def test_scanner_rejects_malformed_json_and_honors_region_cap():
     malformed = b'{"id":1,"method":"Page.navigate","params":{"url":"unterminated}'
     assert list(MemoryScanner(lambda o, n: malformed[o:o+n], [Region(0, len(malformed))]).scan()) == []
     valid = b'{"id":1,"method":"Page.navigate","params":{}}'
-    assert list(MemoryScanner(lambda o, n: valid[o:o+n], [Region(0, len(valid))], max_region=1).scan()) == []
+    large = MemoryScanner(lambda o, n: valid[o:o+n], [Region(0, len(valid))], max_region=1)
+    assert len(list(large.scan())) == 1  # max_region is diagnostic, never a silent drop
+    limited = MemoryScanner(lambda o, n: valid[o:o+n], [Region(0, len(valid))], max_scan=1)
+    assert list(limited.scan()) == []
+    assert limited.stats["bytes_skipped_over_budget"] == len(valid) - 1

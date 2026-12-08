@@ -34,7 +34,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
-            requirements.IntRequirement(name="max-region-mb", description="Maximum VAD size to scan", default=512, optional=True),
+            requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
+            requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path", optional=True),
         ]
@@ -142,23 +143,28 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             layer_name = proc.add_process_layer()
             layer = self.context.layers[layer_name]
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d could not create process layer (%s)", pid, type(exc).__name__)
+            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unscanned_bytes=unknown",
+                           pid, type(exc).__name__)
             return []
         try:
             vad_root = proc.get_vad_root()
             vad_iter = iter(vad_root.traverse())
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d could not traverse VADs (%s)", pid, type(exc).__name__)
+            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unscanned_bytes=unknown",
+                           pid, type(exc).__name__)
             return []
         regions = []
         vad_errors = 0
+        vad_error_bytes = 0
+        vad_error_unknown_sizes = 0
         while True:
             try:
                 vad = next(vad_iter)
             except StopIteration:
                 break
             except Exception as exc:
-                vollog.warning("Glasshouse PID %d VAD enumeration stopped (%s)", pid, type(exc).__name__)
+                vollog.warning("Glasshouse PID %d VAD enumeration stopped (%s); remaining_vad_bytes=unknown",
+                               pid, type(exc).__name__)
                 break
             try:
                 start, size, private = int(vad.get_start()), int(vad.get_size()), bool(vad.get_private_memory())
@@ -169,20 +175,34 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 regions.append(Region(start, size, private, path))
             except Exception:
                 vad_errors += 1
+                try:
+                    skipped_size = int(vad.get_size())
+                    if skipped_size > 0:
+                        vad_error_bytes += skipped_size
+                    else:
+                        vad_error_unknown_sizes += 1
+                except Exception:
+                    vad_error_unknown_sizes += 1
         if vad_errors:
-            vollog.warning("Glasshouse PID %d skipped %d VADs with unreadable metadata", pid, vad_errors)
+            vollog.warning(
+                "Glasshouse PID %d skipped VADs for unreadable metadata: count=%d known_bytes=%d unknown_size_count=%d",
+                pid, vad_errors, vad_error_bytes, vad_error_unknown_sizes,
+            )
         max_region = max(1, int(self.config.get("max-region-mb", 512))) * 1024 * 1024
+        max_scan = max(0, int(self.config.get("max-scan-mb", 2048))) * 1024 * 1024
         scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=True), regions,
-                                parsers=(cdp, playwright), max_region=max_region,
+                                parsers=(cdp, playwright), max_region=max_region, max_scan=max_scan,
                                 include_shared=self.config.get("include-shared", False),
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
-        if any(stats[key] for key in ("regions_skipped_large", "regions_skipped_shared", "read_errors", "empty_reads", "finder_errors", "parser_errors")):
+        if any(stats[key] for key in ("regions_over_max_region", "regions_skipped_invalid", "bytes_skipped_shared", "bytes_skipped_over_budget", "bytes_read_errors", "bytes_empty_reads", "finder_errors", "parser_errors")):
             vollog.warning(
-                "Glasshouse PID %d (%s) scan diagnostics: VADs=%d skipped_large=%d skipped_shared=%d read_errors=%d empty_reads=%d finder_errors=%d parser_errors=%d",
-                pid, process_name, stats["regions_scanned"], stats["regions_skipped_large"],
-                stats["regions_skipped_shared"], stats["read_errors"], stats["empty_reads"], stats["finder_errors"], stats["parser_errors"],
+                "Glasshouse PID %d (%s) scan bytes: scanned=%d skipped_shared_bytes=%d skipped_budget_bytes=%d skipped_invalid_regions=%d invalid_region_bytes=%d read_error_bytes=%d empty_read_bytes=%d finder_errors=%d parser_errors=%d (large_vads=%d)",
+                pid, process_name, stats["bytes_scanned"], stats["bytes_skipped_shared"],
+                stats["bytes_skipped_over_budget"], stats["regions_skipped_invalid"], stats["bytes_skipped_invalid"],
+                stats["bytes_read_errors"], stats["bytes_empty_reads"], stats["finder_errors"],
+                stats["parser_errors"], stats["regions_over_max_region"],
             )
         return hits
 
