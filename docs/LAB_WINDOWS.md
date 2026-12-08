@@ -41,7 +41,7 @@ In a second PowerShell window, run the Playwright scenario:
 python .\demo\agent_session.py
 ```
 
-Expected output includes the page title `Glasshouse Local Canary`, the result containing `glasshouse-demo-42`, and a cookie name `glasshouse_canary`. The dummy cookie value and screenshot are only for the disposable test. The screenshot is written to the system temporary folder, not into the repository. Keep the process alive after the scenario if you plan to capture memory. If you use an existing Chrome/Edge installation instead, retain the exact version and executable path in your lab notes. This prototype's parser tests do not require a browser installation.
+Expected output includes the page title `Glasshouse Local Canary`, a generated `glasshouse-<GUID>` marker in the result, and a cookie name `glasshouse_canary`. The cookie is dummy-only. The screenshot is written to the system temporary folder. The demo holds the browser/controller open for three minutes by default; use `--wait-for-enter` for a manual capture hold, or `--hold-seconds 0` to disable holding. The marker is printed for correlation and is never a real credential. If you use an existing Chrome/Edge installation instead, retain the exact version and executable path in your lab notes. This prototype's parser tests do not require a browser installation.
 
 ## 2. First go/no-go: verify that the driver retains protocol records
 
