@@ -16,6 +16,7 @@ from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
 from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
+from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
 
@@ -396,6 +397,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         def generate():
             all_records = []
             evidence_records = []
+            collected = []
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
@@ -413,11 +415,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 for hit in hits:
                     self._annotate_hit(hit)
                     evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                collected.append((pid, name, role, role_evidence, hits))
+            # Pair recovered responses with their commands before building
+            # rows: attempts without outcomes must not read as successes.
+            pair_responses(evidence_records)
+            for pid, name, role, role_evidence, hits in collected:
                 offsets_by_key = {}
                 for hit in hits:
                     offsets_by_key.setdefault(hit.action.key(), []).append(hit.offset)
                 for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
+                    if action.direction == "response":
+                        continue
                     region = hit.region
                     record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
                               "action": action.kind.value, "method": action.method, "target": action.target, "detail": action.detail,
@@ -425,7 +434,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                               "offsets": offsets_by_key.get(action.key(), [hit.offset]),
                               "region": ({"start": region.start, "size": region.size, "private": region.private,
                                           "path": region.path, "protection": region.protection} if region is not None else None),
-                              "session": action.session, "message_id": action.message_id, "source": action.source, "confidence": action.confidence}
+                              "session": action.session, "message_id": action.message_id, "source": action.source,
+                              "outcome": action.outcome, "confidence": action.confidence}
                     all_records.append(record)
             if self.config.get("stats", False):
                 for parser_name in ("cdp", "playwright"):

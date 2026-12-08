@@ -92,6 +92,10 @@ def _same_site(left: str, right: str) -> bool:
 
 
 def _sensitive_access(action: Action) -> bool:
+    # A command with a paired error response was denied: an attempt, not a
+    # successful read, so it must not complete a sensitive-access sequence.
+    if action.outcome == "error":
+        return False
     if action.kind in (Kind.READ_COOKIES, Kind.READ_STORAGE):
         return True
     return action.kind == Kind.EVALUATE and bool(
@@ -150,58 +154,81 @@ def _new_origin_finding(rule_id: str, pid: int, process: str, evidence, timestam
     )
 
 
-def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[RuleFinding]:
-    """Use real protocol wall times to find a sensitive read followed by a new site.
-
-    Records without wall-clock timestamps are skipped.  State is kept per
-    (process, session): a navigation in an unrelated tab or session does not
-    complete a sequence.  Subframe navigations do not update the state.  Unlike
-    the address-span heuristic below, this rule has an observed ordering
-    signal, but still does not prove that the new request contains the
-    sensitive data.
-    """
-    by_group = {}
-    for record in records:
-        if record.action.timestamp_ms is not None:
-            by_group.setdefault((record.pid, record.action.session), []).append(record)
-
+def _walk_sequence(ordered, pid, caveat, base_confidence):
+    """Walk one ordered sequence of records for the new-origin pattern."""
     findings = []
-    caveat = (
-        "Ordered by wall-clock timestamps carried by recovered protocol records; "
-        "this does not prove causation or that sensitive data was transmitted."
-    )
-    for (pid, session), process_records in by_group.items():
-        ordered = sorted(process_records, key=lambda item: (item.action.timestamp_ms, item.offset))
-        current_site = ""
-        prior_navigation = None
-        sensitive_read = None
-        for record in ordered:
-            action = record.action
-            site = _site(action.target)
-            if action.kind == Kind.NAVIGATE:
-                if "subframe" in action.flags:
-                    continue
-                if site:
-                    if sensitive_read is not None and current_site and not _same_site(site, current_site):
-                        findings.append(_new_origin_finding(
-                            "new_origin_after_sensitive", pid, record.process,
-                            (prior_navigation, sensitive_read, record), action.timestamp_ms,
-                            caveat, 0.65,
-                        ))
-                        # One alert per sensitive-read episode; reset at the new page.
-                        sensitive_read = None
-                    current_site = site
-                    prior_navigation = record
-            elif _sensitive_access(action) and current_site:
-                sensitive_read = record
-            elif _network_request(action) and sensitive_read is not None and current_site:
-                if site and not _same_site(site, current_site):
+    current_site = ""
+    prior_navigation = None
+    sensitive_read = None
+    for record in ordered:
+        action = record.action
+        site = _site(action.target)
+        if action.kind == Kind.NAVIGATE:
+            if "subframe" in action.flags:
+                continue
+            if site:
+                if sensitive_read is not None and current_site and not _same_site(site, current_site):
                     findings.append(_new_origin_finding(
                         "new_origin_after_sensitive", pid, record.process,
                         (prior_navigation, sensitive_read, record), action.timestamp_ms,
-                        caveat, 0.65,
+                        caveat, base_confidence,
                     ))
+                    # One alert per sensitive-read episode; reset at the new page.
                     sensitive_read = None
+                current_site = site
+                prior_navigation = record
+        elif _sensitive_access(action) and current_site:
+            sensitive_read = record
+        elif _network_request(action) and sensitive_read is not None and current_site:
+            if site and not _same_site(site, current_site):
+                findings.append(_new_origin_finding(
+                    "new_origin_after_sensitive", pid, record.process,
+                    (prior_navigation, sensitive_read, record), action.timestamp_ms,
+                    caveat, base_confidence,
+                ))
+                sensitive_read = None
+    return findings
+
+
+def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[RuleFinding]:
+    """Use protocol ordering signals to find a sensitive read followed by a new site.
+
+    Wall-clock timestamps are the primary order.  When a (process, session)
+    group has no timestamps at all, client-assigned CDP message ids provide a
+    weaker order for raw CDP commands (ids are assigned at send time).  State
+    is kept per (process, session): a navigation in an unrelated tab or session
+    does not complete a sequence, and subframe navigations do not update the
+    state.  Unlike the address-span heuristic below, this rule has an observed
+    ordering signal, but still does not prove that the new request contains
+    the sensitive data.
+    """
+    by_group = {}
+    for record in records:
+        action = record.action
+        if action.timestamp_ms is not None or action.message_id is not None:
+            by_group.setdefault((record.pid, action.session), []).append(record)
+
+    findings = []
+    caveat_ts = (
+        "Ordered by wall-clock timestamps carried by recovered protocol records; "
+        "this does not prove causation or that sensitive data was transmitted."
+    )
+    caveat_id = (
+        "Ordered by client-assigned CDP message ids recovered from memory; "
+        "this does not prove wall-clock order or causation."
+    )
+    for (pid, session), process_records in by_group.items():
+        stamped = sorted(
+            (r for r in process_records if r.action.timestamp_ms is not None),
+            key=lambda item: (item.action.timestamp_ms, item.offset),
+        )
+        findings.extend(_walk_sequence(stamped, pid, caveat_ts, 0.65))
+        if not stamped:
+            by_id = sorted(
+                (r for r in process_records if r.action.message_id is not None),
+                key=lambda item: (item.action.message_id, item.offset),
+            )
+            findings.extend(_walk_sequence(by_id, pid, caveat_id, 0.5))
     findings.sort(key=lambda item: (item.pid, item.evidence_offsets))
     return findings
 

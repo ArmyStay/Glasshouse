@@ -114,7 +114,7 @@ class MemoryScanner:
         if max_scan < 0:
             raise ValueError("max_scan must be non-negative")
         self.read, self.regions = read, list(regions)
-        self.parsers = list(parsers or (cdp, playwright))
+        self.parsers = list(parsers or (cdp, playwright, cdp.responses))
         self.chunk_size, self.overlap = chunk_size, overlap
         # Kept as a diagnostic threshold for compatibility; it never suppresses scanning.
         self.max_region, self.max_scan = max_region, max_scan
@@ -122,7 +122,7 @@ class MemoryScanner:
         self.stats = {}
 
     def scan(self) -> Iterator[Hit]:
-        parser_names = {parser: getattr(parser, "NAME", parser.__name__.rsplit(".", 1)[-1]) for parser in self.parsers}
+        parser_names = {parser: (getattr(parser, "NAME", None) or parser.__name__.rsplit(".", 1)[-1]) for parser in self.parsers}
         self.stats = {
             "regions_scanned": 0,
             "regions_over_max_region": 0,

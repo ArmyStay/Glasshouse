@@ -162,3 +162,38 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     if isinstance(wall_time, (int, float)) and 1_000_000_000 < wall_time < 4_000_000_000:
         action.timestamp_ms = int(wall_time * 1000)
     return action
+
+
+#: CDP responses carry no "method": {"id":N,"result":...} or {"id":N,"error":...}.
+#: They exist to pair outcomes with commands by (sessionId, id); without them a
+#: denied Storage.getCookies is indistinguishable from a successful read.
+RESPONSE_ANCHOR = re.compile(rb'"id"\s*:\s*-?\d{1,10}\s*,\s*"(?:result|error)"')
+
+
+def parse_response(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
+    """Normalise a recovered CDP response for (sessionId, id) pairing."""
+    if not isinstance(obj, dict) or "method" in obj:
+        return None
+    message_id = obj.get("id")
+    if not isinstance(message_id, int) or isinstance(message_id, bool):
+        return None
+    if "error" in obj:
+        outcome, method = "error", "CDP.error"
+    elif "result" in obj:
+        outcome, method = "result", "CDP.response"
+    else:
+        return None
+    session = obj.get("sessionId") if isinstance(obj.get("sessionId"), str) else ""
+    return Action("cdp", "response", method, Kind.OTHER, risk=Risk.INFO,
+                  session=session, message_id=message_id, outcome=outcome, confidence=1.0)
+
+
+#: Scanner-facing view of the response parser (see scan.MemoryScanner).
+class _ResponseParser:
+    NAME = "cdp_response"
+    ANCHOR = RESPONSE_ANCHOR
+    LEVELS = 0
+    parse = staticmethod(parse_response)
+
+
+responses = _ResponseParser()

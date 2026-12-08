@@ -79,6 +79,10 @@ class Action:
     message_id: Optional[int] = None
     source: str = ""  # script file:line, when the protocol records it
     confidence: float = 1.0
+    #: Paired response outcome: "result", "error", or None when unpaired.
+    #: A command without a recovered response is an *attempt*; only a paired
+    #: "result" proves the browser accepted it.
+    outcome: Optional[str] = None
 
     def add_flag(self, flag: str, risk: Optional[Risk] = None) -> None:
         """Add a flag once and optionally raise the risk (never lower it)."""
@@ -117,6 +121,7 @@ class Action:
             "message_id": self.message_id,
             "source": self.source,
             "confidence": self.confidence,
+            "outcome": self.outcome,
         }
 
 
