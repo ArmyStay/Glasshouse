@@ -29,7 +29,7 @@ def test_browser_connection_is_not_mislabeled_as_debug_listener(monkeypatch):
     # This models Volatility's inheritance detail: every endpoint is also a listener.
     class EndpointSubclass(FakeEndpoint):
         pass
-    objs = [EndpointSubclass(10, 54000, 443), EndpointSubclass(11, 54001, 9333), FakeListener(10, 9333)]
+    objs = [EndpointSubclass(10, 54000, 443), EndpointSubclass(11, 54001, 9333), EndpointSubclass(10, 9333, 0, "LISTEN")]
     monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", EndpointSubclass)
     monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
     monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
@@ -47,6 +47,18 @@ def test_browser_connection_is_not_mislabeled_as_debug_listener(monkeypatch):
     assert len(client_rows) == 1 and client_rows[0][0] == 11
     # The browser's ordinary established connection is not emitted.
     assert all(row[0] != 10 or row[2].method == "TCP.debug_listener" for row in rows)
+
+
+def test_ephemeral_debug_port_zero_correlates_actual_loopback_listener(monkeypatch):
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(10, 49211, 0, "LISTEN"), FakeEndpoint(11, 51000, 49211, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {10: ("chrome.exe", "chrome.exe --remote-debugging-port=0")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {11: ("python.exe", "driver")})
+    assert any(row[2].method == "TCP.debug_listener" and "debug_port_ephemeral" in row[2].flags for row in rows)
+    assert any(row[0] == 11 and row[2].method == "TCP.debug_client" for row in rows)
 
 
 def test_listener_without_debug_command_line_is_not_reported_as_control_plane(monkeypatch):

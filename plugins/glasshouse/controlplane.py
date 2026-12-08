@@ -45,31 +45,47 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         pid_filter = pslist.PsList.create_pid_filter(self.config.get("pid", None))
         scope = self.config.get("scope", "auto")
         try:
-            processes = pslist.PsList.list_processes(
-                context=self.context, kernel_module_name=self.config["kernel"], filter_func=pid_filter
-            )
-            for proc in processes:
-                try:
-                    pid = int(proc.UniqueProcessId)
-                except Exception as exc:
-                    vollog.warning("Glasshouse skipped process with unreadable PID (%s)", type(exc).__name__)
-                    continue
-                try:
-                    name = utility.array_to_string(proc.ImageFileName).lower()
-                except Exception as exc:
-                    name = "unknown.exe"
-                    vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
-                try:
-                    command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
-                except Exception as exc:
-                    command = ""
-                    vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
-                classification = classify_process(name, command, scope)
-                if classification.selected:
-                    yield proc, pid, name, command, classification.role, classification.evidence
+            processes = list(pslist.PsList.list_processes(
+                context=self.context, kernel_module_name=self.config["kernel"], filter_func=lambda _proc: False
+            ))
         except Exception as exc:
             vollog.warning("Glasshouse process enumeration failed (%s)", type(exc).__name__)
             return
+
+        process_rows = []
+        by_pid = {}
+        for proc in processes:
+            try:
+                pid = int(proc.UniqueProcessId)
+            except Exception as exc:
+                vollog.warning("Glasshouse skipped process with unreadable PID (%s)", type(exc).__name__)
+                continue
+            try:
+                name = utility.array_to_string(proc.ImageFileName).lower()
+            except Exception as exc:
+                name = "unknown.exe"
+                vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
+            try:
+                command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
+            except Exception as exc:
+                command = ""
+                vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
+            try:
+                parent_pid = int(proc.InheritedFromUniqueProcessId)
+            except Exception:
+                parent_pid = None
+            row = (proc, pid, name, command, parent_pid)
+            process_rows.append(row)
+            by_pid[pid] = row
+
+        for proc, pid, name, command, parent_pid in process_rows:
+            if pid_filter(proc):
+                continue
+            parent = by_pid.get(parent_pid)
+            parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
+            classification = classify_process(name, command, scope, parent_name, parent_command)
+            if classification.selected:
+                yield proc, pid, name, command, classification.role, classification.evidence
 
     def _network_actions(self, browser_pids, process_info):
         """Report only sockets explicitly correlated to a CDP debug port."""
@@ -82,15 +98,20 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             return []
 
         expected_ports = set()
-        for _pid, (_name, command) in browser_pids.items():
-            expected_ports.update(int(value) for value in re.findall(
+        dynamic_port_pids = set()
+        for pid, (_name, command) in browser_pids.items():
+            declared = [int(value) for value in re.findall(
                 r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", command.lower()
-            ))
+            )]
+            expected_ports.update(port for port in declared if port > 0)
+            if 0 in declared:
+                dynamic_port_pids.add(pid)
 
-        # A declared port is only useful if netscan finds a browser-owned
-        # listener on it. Ordinary browser traffic is deliberately ignored.
+        # A fixed declared port is exact evidence. Port zero asks Chromium to
+        # bind an ephemeral listener, so correlate that PID's listener first,
+        # then accept only loopback endpoints targeting the discovered port.
         listeners = []
-        endpoints = []
+        candidate_endpoints = []
         object_errors = 0
         for obj in objects:
             try:
@@ -104,29 +125,30 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         state = str(obj.State.description).upper()
                     except Exception:
                         state = "UNKNOWN"
-                    if "LISTEN" in state and pid in browser_pids and local_port in expected_ports:
+                    if "LISTEN" in state and pid in browser_pids and (
+                        local_port in expected_ports or pid in dynamic_port_pids
+                    ):
                         listeners.append((pid, local_addr, local_port, obj))
                     elif (pid not in browser_pids
-                          and remote_port in expected_ports
                           and str(remote_addr) in ("127.0.0.1", "::1", "localhost")):
-                        endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
-                elif isinstance(obj, network._TCP_LISTENER):
-                    pid = int(obj.get_owner_pid())
-                    port = int(obj.LocalPort)
-                    if pid in browser_pids and port in expected_ports:
-                        listeners.append((pid, obj.get_local_address(), port, obj))
+                        candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
             except Exception:
                 object_errors += 1
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
+        correlated_ports = expected_ports | {port for _pid, _address, port, _obj in listeners}
+        endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
 
         actions = []
         for pid, address, port, _obj in listeners:
             display_address = str(address) if address is not None else "unknown"
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_listener", Kind.NETWORK,
-                target=f"{display_address}:{port}", detail="listener matches browser remote-debugging-port",
-                risk=Risk.MEDIUM, flags=["debug_port_listener"], confidence=.7,
+                target=f"{display_address}:{port}",
+                detail=("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
+                        else "listener matches browser remote-debugging-port"),
+                risk=Risk.MEDIUM, flags=["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else []),
+                confidence=.55 if pid in dynamic_port_pids else .7,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
             process_name = process_info.get(pid, ("unknown.exe", "", "uncertain", []))[0]
