@@ -1,11 +1,13 @@
 """Validate and normalize Chrome DevTools Protocol messages."""
 from __future__ import annotations
+import json
 import re
 from typing import Any, Dict, Optional, Tuple
+from . import anchors
 from .model import Action, Kind, Risk
-from .redact import redact_text, redact_typed, redact_url
+from .redact import redact_text, redact_typed, redact_url, sanitize_text
 
-DOMAINS = frozenset("Accessibility Animation Audits Autofill BackgroundService Browser CSS CacheStorage Cast CompilationCache Console DOM DOMDebugger DOMSnapshot DOMStorage DeviceAccess DeviceOrientation Emulation EventBreakpoints FedCm Fetch FileSystem HeadlessExperimental HeapProfiler IO IndexedDB Input Inspector LayerTree Log Media Memory Network Overlay PWA Page Performance PerformanceTimeline Preload Profiler Runtime Schema Security ServiceWorker Storage SystemInfo Target Tethering Tracing WebAudio WebAuthn WebDriver Debugger".split())
+DOMAINS = frozenset("Accessibility Animation Audits Autofill BackgroundService Browser CSS CacheStorage Cast CompilationCache Console DOM DOMDebugger DOMSnapshot DOMStorage DeviceAccess DeviceOrientation Emulation EventBreakpoints FedCm Fetch FileSystem HeadlessExperimental HeapProfiler IO IndexedDB Input Inspector LayerTree Log Media Memory Network Overlay PWA Page Performance PerformanceTimeline Preload Profiler Runtime Schema Security ServiceWorker Storage SystemInfo Target Tethering Tracing WebAudio WebAuthn WebDriver Debugger Extensions".split())
 
 # method -> (kind, risk, parameter selected as target, selected as detail, flags)
 _RULES: Dict[str, Tuple[Kind, Risk, str, str, Tuple[str, ...]]] = {}
@@ -20,6 +22,11 @@ _add("Debugger.setScriptSource", Kind.EVALUATE, Risk.HIGH, "", "scriptSource", (
 _add("Page.addScriptToEvaluateOnNewDocument", Kind.EVALUATE, Risk.MEDIUM, "", "source", ("script_injection",))
 _add("Storage.getCookies Network.getCookies Network.getAllCookies", Kind.READ_COOKIES, Risk.HIGH, flags=("cookie_read",))
 _add("Network.setCookie Network.setCookies Storage.setCookies Network.deleteCookies", Kind.WRITE_COOKIES, Risk.MEDIUM)
+_add("Network.clearBrowserCookies Network.clearBrowserCache", Kind.WRITE_COOKIES, Risk.MEDIUM, flags=("data_clear", "anti_forensics"))
+_add("Storage.clearDataForOrigin DOMStorage.clear IndexedDB.deleteDatabase CacheStorage.deleteCache", Kind.WRITE_STORAGE, Risk.MEDIUM, flags=("data_clear", "anti_forensics"))
+_add("DOM.setFileInputFiles", Kind.UPLOAD, Risk.HIGH, "files", "", ("file_upload",))
+_add("Extensions.loadUnpacked", Kind.OTHER, Risk.MEDIUM, "", "path", ("extension_load",))
+_add("Target.closeTarget Browser.close", Kind.LIFECYCLE, Risk.LOW, "", "", ("target_close",))
 _add("Storage.getStorageForOrigin DOMStorage.getDOMStorageItems IndexedDB.requestData CacheStorage.requestEntries Autofill.getCreditCards Autofill.getAddresses HeapProfiler.takeHeapSnapshot", Kind.READ_STORAGE, Risk.HIGH)
 _add("Accessibility.getFullAXTree Accessibility.getPartialAXTree Accessibility.queryAXTree DOM.getDocument DOM.getOuterHTML DOM.getInnerHTML DOMSnapshot.captureSnapshot Page.getResourceContent Network.getResponseBody Network.getRequestPostData FileSystem.openFile FileSystem.getDirectoryEntries", Kind.READ_PAGE, Risk.MEDIUM)
 _add("Page.captureScreenshot Page.startScreencast", Kind.SCREENSHOT, Risk.MEDIUM)
@@ -36,6 +43,21 @@ _add("Emulation.setUserAgentOverride", Kind.OTHER, Risk.LOW, flags=("ua_spoof",)
 _add("Browser.enable Page.enable Runtime.enable Network.enable Target.detachedFromTarget Inspector.enable", Kind.LIFECYCLE, Risk.INFO)
 
 ANCHOR = re.compile(rb'"method"\s*:\s*"[A-Z][A-Za-z]{1,30}\.[a-z][A-Za-z0-9]{1,40}"')
+#: Escape-tolerant form: unicode-escaped keys/values and messages smuggled
+#: inside another JSON string ("Target.sendMessageToTarget" payloads), where
+#: quotes appear as \\".  Run only near escape markers (see anchors module).
+ANCHOR_EVADED = re.compile(
+    (
+        anchors.json_string("method") + r"\s*:\s*"
+        + anchors.json_quote()
+        + anchors.escaped_class("[A-Z]")
+        + anchors.escaped_class("[A-Za-z]") + "{1,30}"
+        + anchors.escaped_class(r"\.")
+        + anchors.escaped_class("[a-z]")
+        + anchors.escaped_class("[A-Za-z0-9]") + "{1,40}"
+        + anchors.json_quote()
+    ).encode("ascii")
+)
 LEVELS = 0
 
 def valid_message(obj: Any) -> bool:
@@ -68,7 +90,26 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     is_command = "id" in obj
     if not is_command and not include_events: return None
     params = obj.get("params", {})
+    # The real payload of Target.sendMessageToTarget is an escaped JSON
+    # message inside params.message; report the wrapped command, not the
+    # transport wrapper, with an explicit flag.
+    if method == "Target.sendMessageToTarget" and isinstance(params.get("message"), str):
+        try:
+            inner = json.loads(params["message"])
+        except (ValueError, RecursionError):
+            inner = None
+        if isinstance(inner, dict) and isinstance(inner.get("method"), str):
+            if not isinstance(inner.get("sessionId"), str) or not inner["sessionId"]:
+                inner["sessionId"] = str(params.get("sessionId", obj.get("sessionId", "")) or "")
+            action = parse(inner, redact=redact, include_events=include_events, include_other=include_other)
+            if action is not None:
+                action.add_flag("wrapped_message")
+                return action
     kind, risk, targ_key, detail_key, flags = _RULES.get(method, (Kind.OTHER, Risk.INFO, "", "", ()))
+    if method in ("Input.dispatchMouseEvent", "Input.dispatchTouchEvent"):
+        # A pointer move is not a click; only press/release-like events stay CLICK.
+        if str(params.get("type", "")) in ("mouseMoved", "mouseWheel", "touchMove", "touchCancel"):
+            kind, risk = Kind.OTHER, Risk.INFO
     target, detail = "", ""
     if method in ("Network.requestWillBeSent", "Network.responseReceived"):
         req = params.get("request", {})
@@ -107,11 +148,11 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
         elif detail_key in ("expression", "source"):
             detail = redact_text(str(val)) if redact else str(val)
         else: detail = redact_text(str(val)) if redact else str(val)
-        if kind == Kind.CLICK:
+        if method in ("Input.dispatchMouseEvent", "Input.dispatchTouchEvent"):
             target = ",".join(f"{k}={params[k]}" for k in ("x", "y", "button", "clickCount") if k in params)
             detail = str(params.get("type", ""))
     if kind == Kind.OTHER and not include_other: return None
-    action = Action("cdp", "command" if is_command else "event", method, kind, target, detail, risk,
+    action = Action("cdp", "command" if is_command else "event", method, kind, sanitize_text(target), sanitize_text(detail), risk,
                     list(flags), session=obj.get("sessionId", ""), message_id=obj.get("id"), confidence=1.0 if method in _RULES else .6)
     if "file:" in target.lower(): action.add_flag("file_url", Risk.MEDIUM)
     if kind == Kind.EVALUATE:

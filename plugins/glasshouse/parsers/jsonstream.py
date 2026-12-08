@@ -49,13 +49,11 @@ class JsonObjectFinder:
         max_back: int = 1 << 16,
         max_len: int = 1 << 20,
         max_candidates: int = 32,
-        max_depth: int = 128,
     ) -> None:
         self._data = data
         self._max_back = max_back
         self._max_len = max_len
         self._max_candidates = max_candidates
-        self._max_depth = max_depth
         self._cache: Dict[int, Tuple[int, Any]] = {}
         self._bad: Set[int] = set()
 
@@ -108,13 +106,16 @@ class JsonObjectFinder:
     def _guess_start(self, pos: int) -> Optional[int]:
         """Walk backwards to the ``{`` that opens the object holding ``pos``.
 
-        ``pos`` must be the offset of a double quote that starts a JSON key,
-        which is true for every anchor Glasshouse uses.
+        ``pos`` is normally the offset of a double quote that starts a JSON
+        key, which is true for every anchor Glasshouse uses.  The walk starts
+        at ``pos - 1``: toggling string state on the anchor's own opening
+        quote would invert the parity of every quote before it and strand the
+        walk inside a phantom string.
         """
         data = self._data
         depth = 0
         in_string = False
-        i = pos
+        i = pos - 1
         limit = max(0, pos - self._max_back)
         while i >= limit:
             c = data[i]
@@ -138,30 +139,6 @@ class JsonObjectFinder:
             i -= 1
         return None
 
-    def _depth_exceeds_limit(self, text: str) -> bool:
-        """Reject pathological nesting before invoking the JSON decoder."""
-        depth = 0
-        in_string = False
-        escaped = False
-        for char in text:
-            if in_string:
-                if escaped:
-                    escaped = False
-                elif char == "\\":
-                    escaped = True
-                elif char == '"':
-                    in_string = False
-                continue
-            if char == '"':
-                in_string = True
-            elif char in "{[":
-                depth += 1
-                if depth > self._max_depth:
-                    return True
-            elif char in "}]":
-                depth = max(0, depth - 1)
-        return False
-
     def _try(self, start: Optional[int], pos: int) -> Optional[Result]:
         if start is None or start < 0:
             return None
@@ -176,9 +153,9 @@ class JsonObjectFinder:
                 return None
             try:
                 text = raw.decode("utf-8", "replace")
-                if self._depth_exceeds_limit(text):
-                    self._bad.add(start)
-                    return None
+                # No pre-decode depth pass: the decoder itself raises
+                # RecursionError on pathological nesting, and skipping the
+                # extra full-string walk halves recovery time.
                 obj, end_chars = _DECODER.raw_decode(text)
             except (ValueError, RecursionError):
                 # Truncated object, or not JSON at all.

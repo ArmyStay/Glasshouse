@@ -3,10 +3,21 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 from .model import Action, Kind, Risk
-from .redact import redact_path, redact_text, redact_typed, redact_url
-from . import cdp
+from .redact import redact_path, redact_text, redact_typed, redact_url, sanitize_text
+from . import anchors, cdp
 
 ANCHOR = re.compile(rb'"apiName"\s*:\s*"[A-Za-z][A-Za-z0-9_.$]{1,60}"')
+#: Escape-tolerant form of the anchor (unicode-escaped keys, escaped quotes),
+#: run only near escape markers; see the anchors module.
+ANCHOR_EVADED = re.compile(
+    (
+        anchors.json_string("apiName") + r"\s*:\s*"
+        + anchors.json_quote()
+        + anchors.escaped_class("[A-Za-z]")
+        + anchors.escaped_class("[A-Za-z0-9_.$]") + "{1,60}"
+        + anchors.json_quote()
+    ).encode("ascii")
+)
 LEVELS = 1
 _NOISE = ("waitFor", "wait_for", "setViewportSize", "set_viewport_size", "emulateMedia", "emulate_media", "focus", "blur")
 _ALIASES = {
@@ -54,15 +65,15 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     detail = params.get(dkey, "") if dkey else ""
     if isinstance(target, (dict, list)): target = str(target)
     if isinstance(detail, (dict, list)): detail = str(detail)
-    if name in ("goto", "goBack", "goForward", "reload") and target: target = redact_url(str(target)) if redact else str(target)
-    elif name in ("fill", "type", "insertText") and detail:
-        if redact and not target:
-            detail = f"[REDACTED:typed-input len={len(str(detail))}]"
-        else:
-            detail = redact_typed(str(detail), str(target), redact) if redact else str(detail)
+    if name in ("fill", "type", "insertText") and detail:
+        # A typed value is credential-shaped by default: the selector may be
+        # unlabelled, so the value is never kept verbatim.
+        detail = redact_typed(str(detail), str(target), redact) if redact else sanitize_text(str(detail))
     elif name == "setExtraHTTPHeaders":
         headers = params.get("headers", {})
         detail = "header_names=" + ",".join(sorted(str(key) for key in headers)) if isinstance(headers, dict) else ""
+    elif redact and target and tkey == "url":
+        target, detail = redact_url(str(target)), redact_text(str(detail))
     elif redact: target, detail = redact_text(str(target)), redact_text(str(detail))
     if name in ("screenshot", "pdf"):
         target = redact_path(params.get("path", target), redact)
@@ -73,7 +84,7 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     if name in ("click", "dblclick", "tap"):
         coords = [f"{k}={params[k]}" for k in ("x", "y") if k in params]
         if coords: target = ",".join(coords)
-    action = Action("playwright", "call", api, kind, str(target), str(detail), risk, session=str(obj.get("guid", "")), message_id=obj.get("id"), confidence=1.0 if name in rules else .6)
+    action = Action("playwright", "call", api, kind, sanitize_text(str(target)), sanitize_text(str(detail)), risk, session=str(obj.get("guid", "")), message_id=obj.get("id"), confidence=1.0 if name in rules else .6)
     if kind == Kind.TYPE: action.add_flag("text_input", Risk.MEDIUM)
     if kind == Kind.EVALUATE: cdp.add_sensitive_js_flags(action, detail)
     if name in ("exposeFunction", "exposeBinding"):  action.add_flag("binding")
@@ -88,6 +99,6 @@ def _metadata(action: Action, obj: dict, meta: dict, redact: bool) -> Action:
         file, line = loc.get("file"), loc.get("line")
         if file is not None:
             safe_file = redact_path(file, enabled=redact)
-            action.source = f"{safe_file}:{line}" if line is not None else safe_file
+            action.source = sanitize_text(f"{safe_file}:{line}" if line is not None else safe_file)
     if isinstance(obj.get("id"), int): action.message_id = obj["id"]
     return action

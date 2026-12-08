@@ -5,22 +5,28 @@ import re
 from typing import Dict, List, Tuple
 from urllib.parse import unquote, urlsplit, urlunsplit
 
+#: Patterns are matched against untrusted recovered memory.  Quantifiers that
+#: can span arbitrary runs are bounded so a hostile buffer cannot make
+#: redaction quadratic.
 _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("anthropic_key", re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}")),
     ("openai_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_\-]{20,}")),
+    ("stripe_key", re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}")),
     ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}")),
     ("aws_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("google_key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
+    ("google_oauth", re.compile(r"\bya29\.[A-Za-z0-9_\-]{10,}")),
     ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}")),
-    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_\-]{8,1024}\.[A-Za-z0-9_\-]{8,1024}\.[A-Za-z0-9_\-]{8,1024}")),
     ("bearer", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]{16,}")),
+    ("basic_auth", re.compile(r"(?i)\bbasic\s+[A-Za-z0-9+/]{16,}={0,2}")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,400}?-----END [A-Z ]*PRIVATE KEY-----")),
-    ("url_credentials", re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s:@]+:[^/\s:@]+@")),
+    ("url_credentials", re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.\-]{0,63}://)[^/\s:@]{1,256}:[^/\s:@]{1,256}@")),
     ("card_number", re.compile(r"\b(?:\d[ \-]?){13,19}\b")),
 ]
 
 _SENSITIVE_QUERY_KEY = re.compile(
-    r"(?i)^(token|access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|"
+    r"^(token|access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|"
     r"secret|client[_-]?secret|password|passwd|pwd|pw|pass|session|sid|auth|authorization|"
     r"code|signature|sig|otp|code_verifier|assertion)$"
 )
@@ -31,10 +37,35 @@ _SENSITIVE_HEADERS = frozenset({
     "cookie", "set-cookie", "authorization", "proxy-authorization", "x-api-key",
     "x-auth-token", "x-csrf-token", "x-xsrf-token",
 })
-_QUERY_PAIR = re.compile(r"([^&=]+)=([^&]*)")
+_QUERY_PAIR = re.compile(r"([^&=]{1,4096})=([^&]{0,4096})")
 _INLINE_SECRET_PAIR = re.compile(
     r'''(?i)([?&#\s])((?:access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|pwd|pw|secret|session|auth|authorization))=([^&#\s"'<>]+)'''
 )
+#: JSON / JS-object secret forms: {"password":"..."}, {'token': '...'},
+#: {api_key: "..."}, password=... without a leading URL-context character.
+_JSON_SECRET_KEY = (
+    r"(?:password|passwd|pwd|pw|secret(?:[_-]?key)?|token|api[_-]?key|apikey|"
+    r"access[_-]?token|id[_-]?token|refresh[_-]?token|auth(?:orization)?|"
+    r"client[_-]?secret|credential|private[_-]?key|session[_-]?key)"
+)
+_JSON_SECRET_PAIR = re.compile(
+    r'''(?i)(["']?)''' + _JSON_SECRET_KEY + r'''\1\s*[:=]\s*(?:(["'])([^"']{1,512})\2|([^"',;}&\s]{1,512}))'''
+)
+
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def sanitize_text(text: str) -> str:
+    """Neutralise control characters recovered from untrusted memory.
+
+    ESC/OSC sequences from hostile content must never reach a terminal grid.
+    Tabs and line breaks survive as escaped text; other controls become
+    ``\\xNN`` so evidence stays visible but inert.  Idempotent.
+    """
+    if not text or not _CONTROL_RE.search(text):
+        return text
+    return _CONTROL_RE.sub(lambda m: _CONTROL_ESCAPES.get(m.group(0), "\\x%02x" % ord(m.group(0))), text)
 
 
 def _luhn(digits: str) -> bool:
@@ -51,10 +82,19 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def _json_secret_sub(match: "re.Match[str]") -> str:
+    quote = match.group(2) or ""
+    value_group = 3 if match.group(3) is not None else 4
+    head = match.group(0)[: match.start(value_group) - match.start(0)]
+    return head + "[REDACTED]" + quote
+
+
 def redact_text(text: str, enabled: bool = True) -> str:
     """Mask known token formats and sensitive key/value pairs inside text."""
-    if not enabled or not text:
+    if not text:
         return text
+    if not enabled:
+        return sanitize_text(text)
     out = text
     for label, pattern in _PATTERNS:
         if label == "card_number":
@@ -63,7 +103,9 @@ def redact_text(text: str, enabled: bool = True) -> str:
             out = pattern.sub(lambda m: m.group(1) + "[REDACTED:url_credentials]@", out)
         else:
             out = pattern.sub(f"[REDACTED:{label}]", out)
-    return _INLINE_SECRET_PAIR.sub(lambda m: m.group(1) + m.group(2) + "=[REDACTED]", out)
+    out = _JSON_SECRET_PAIR.sub(_json_secret_sub, out)
+    out = _INLINE_SECRET_PAIR.sub(lambda m: m.group(1) + m.group(2) + "=[REDACTED]", out)
+    return sanitize_text(out)
 
 
 def _sensitive_key(key: str) -> bool:
@@ -79,8 +121,10 @@ def _redact_query(query: str, enabled: bool) -> str:
 
 def redact_url(url: str, enabled: bool = True) -> str:
     """Redact URL credentials, sensitive query values, and token fragments."""
-    if not enabled or not url:
+    if not url:
         return url
+    if not enabled:
+        return sanitize_text(url)
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -99,13 +143,13 @@ def redact_url(url: str, enabled: bool = True) -> str:
         elif "=" in fragment:
             fragment = _redact_query(fragment.lstrip("#/"), enabled)
         fragment = redact_text(fragment, enabled)
-    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
+    return sanitize_text(urlunsplit((parts.scheme, netloc, parts.path, query, fragment)))
 
 
 def redact_path(value: object, enabled: bool = True) -> str:
     """Hide directory names while retaining a redacted filename hint."""
     if not enabled:
-        return str(value)
+        return sanitize_text(str(value))
     if isinstance(value, (list, tuple)):
         return ", ".join(redact_path(item, enabled) for item in value)
     text = str(value)
@@ -120,12 +164,16 @@ def looks_sensitive_field(name: str) -> bool:
 
 
 def redact_typed(text: str, field_hint: str = "", enabled: bool = True) -> str:
-    """Mask a whole value for likely credential fields, else known secrets."""
+    """Mask a whole typed value; the field hint only picks the label.
+
+    Typed values are credential-shaped by default: a fill into an unlabelled
+    field may still be a password, so the value is never kept verbatim.
+    """
     if not enabled or not text:
-        return text
+        return sanitize_text(str(text))
     if looks_sensitive_field(field_hint):
         return f"[REDACTED:typed-into-sensitive-field len={len(text)}]"
-    return redact_text(text, enabled)
+    return f"[REDACTED:typed-input len={len(text)}]"
 
 
 def redact_headers(headers: Dict[str, object], enabled: bool = True) -> str:

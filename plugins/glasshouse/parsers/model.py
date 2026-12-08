@@ -29,6 +29,7 @@ class Kind(str, Enum):
     EXPORT = "export"
     DOWNLOAD = "download"
     UPLOAD = "upload"
+    WRITE_STORAGE = "write_storage"
     ATTACH = "attach"
     NEW_TARGET = "new_target"
     NETWORK = "network"
