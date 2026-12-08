@@ -7,7 +7,8 @@ sys.path.insert(0, str(ROOT / "plugins"))
 import volatility3.plugins
 volatility3.plugins.__path__.append(str(ROOT / "plugins"))
 from volatility3.plugins.glasshouse import controlplane
-from glasshouse.parsers.model import Kind
+from glasshouse.parsers.model import Action, Kind, Risk
+from glasshouse.parsers.scan import Hit
 
 
 class FakeListener:
@@ -59,6 +60,15 @@ def test_ephemeral_debug_port_zero_correlates_actual_loopback_listener(monkeypat
     rows = controlplane.ControlPlane._network_actions(plugin, browser, {11: ("python.exe", "driver")})
     assert any(row[2].method == "TCP.debug_listener" and "debug_port_ephemeral" in row[2].flags for row in rows)
     assert any(row[0] == 11 and row[2].method == "TCP.debug_client" for row in rows)
+
+
+def test_all_hits_preserves_each_duplicate_offset_and_default_groups():
+    action = Action("cdp", "command", "Page.navigate", Kind.NAVIGATE, risk=Risk.LOW)
+    hits = [Hit(0x10, action), Hit(0x20, action)]
+    grouped = controlplane.aggregate_hits(hits)
+    assert len(grouped) == 1 and grouped[0][0].offset == 0x10 and grouped[0][1] == 2
+    ungrouped = controlplane.aggregate_hits(hits, all_hits=True)
+    assert [(hit.offset, count) for hit, count in ungrouped] == [(0x10, 1), (0x20, 1)]
 
 
 def test_listener_without_debug_command_line_is_not_reported_as_control_plane(monkeypatch):

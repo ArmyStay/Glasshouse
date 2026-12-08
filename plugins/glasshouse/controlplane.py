@@ -18,6 +18,20 @@ from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process
 
+
+def aggregate_hits(hits, all_hits=False):
+    """Group duplicate actions by default, or retain every hit/offset on request."""
+    if all_hits:
+        return [(hit, 1) for hit in hits]
+    counts = {}
+    for hit in hits:
+        key = hit.action.key()
+        if key not in counts:
+            counts[key] = [hit, 0]
+        counts[key][1] += 1
+    return list(counts.values())
+
+
 class ControlPlane(interfaces.plugins.PluginInterface):
     """Scan likely browser and controller processes, returning normalized events."""
     _required_framework_version = (2, 0, 0)
@@ -33,6 +47,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
+            requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
             requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
@@ -238,12 +253,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
             for proc, pid, name, command, role, role_evidence in candidates:
                 hits = self._scan_process(proc, pid, name)
-                counts = {}
-                for hit in hits:
-                    key = hit.action.key()
-                    if key not in counts: counts[key] = [hit, 0]
-                    counts[key][1] += 1
-                for hit, count in counts.values():
+                for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
                     evidence_records.append(EvidenceRecord(pid, name, hit.offset, action))
                     record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
@@ -256,7 +266,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,
                         "framework": action.framework, "action": action.kind.value, "method": action.method,
                         "target": action.target, "detail": action.detail, "risk": action.risk.value,
-                        "flags": action.flags, "count": 1, "offset": 0, "session": "",
+                        "flags": action.flags, "count": 1, "offset": None, "session": "",
                         "message_id": None, "source": "netscan", "confidence": action.confidence})
             rule_span = max(0, int(self.config.get("rule-span-mb", 16))) * 1024 * 1024
             findings = find_new_origin_after_sensitive(evidence_records)
@@ -272,7 +282,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "count": 1, "offset": min(offsets) if offsets else 0,
                     "session": "", "message_id": None, "source": "sequence-rules", "confidence": finding.confidence,
                     "evidence_offsets": offsets})
-            all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"]))
+            all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"] if r["offset"] is not None else -1))
             jsonl_path = self.config.get("jsonl")
             if jsonl_path:
                 try:
@@ -284,6 +294,6 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             for index, row in enumerate(all_records):
                 yield (0, (row["pid"], row["process"], row["role"], ",".join(row.get("role_evidence", [])),
                            row["time"] if row["time"] is not None else renderers.NotApplicableValue(), row["framework"], row["action"], row["method"],
-                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], format_hints.Hex(row["offset"])))
+                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], renderers.NotApplicableValue() if row["source"] == "netscan" else format_hints.Hex(row["offset"])))
                 if self._progress_callback: self._progress_callback(int((index + 1) * 100 / max(1, len(all_records))), "Scanning browser control-plane artifacts")
         return renderers.TreeGrid(columns, generate())
