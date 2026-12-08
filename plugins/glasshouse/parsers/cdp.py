@@ -1,0 +1,88 @@
+"""Validate and normalize Chrome DevTools Protocol messages."""
+from __future__ import annotations
+import re
+from typing import Any, Dict, Optional, Tuple
+from .model import Action, Kind, Risk
+from .redact import redact_text, redact_typed, redact_url
+
+DOMAINS = frozenset("Accessibility Animation Audits Autofill BackgroundService Browser CSS CacheStorage Cast CompilationCache Console DOM DOMDebugger DOMSnapshot DOMStorage DeviceAccess DeviceOrientation Emulation EventBreakpoints FedCm Fetch FileSystem HeadlessExperimental HeapProfiler IO IndexedDB Input Inspector LayerTree Log Media Memory Network Overlay PWA Page Performance PerformanceTimeline Preload Profiler Runtime Schema Security ServiceWorker Storage SystemInfo Target Tethering Tracing WebAudio WebAuthn WebDriver Debugger".split())
+
+# method -> (kind, risk, parameter selected as target, selected as detail, flags)
+_RULES: Dict[str, Tuple[Kind, Risk, str, str, Tuple[str, ...]]] = {}
+def _add(methods, kind, risk=Risk.LOW, target="", detail="", flags=()):
+    for method in methods.split(): _RULES[method] = (kind, risk, target, detail, tuple(flags))
+_add("Page.navigate Page.reload Page.navigateToHistoryEntry Page.frameNavigated Page.frameRequestedNavigation", Kind.NAVIGATE, target="url", detail="entryId")
+_add("Input.dispatchMouseEvent Input.dispatchTouchEvent", Kind.CLICK, Risk.LOW, "x", "type")
+_add("Input.dispatchKeyEvent Input.insertText Input.imeSetComposition", Kind.TYPE, Risk.MEDIUM, "", "text", ("text_input",))
+_add("Runtime.evaluate Runtime.callFunctionOn Runtime.compileScript Debugger.evaluateOnCallFrame Debugger.setScriptSource", Kind.EVALUATE, Risk.MEDIUM, "", "expression", ("js_eval",))
+_add("Page.addScriptToEvaluateOnNewDocument", Kind.EVALUATE, Risk.MEDIUM, "", "source", ("script_injection",))
+_add("Storage.getCookies Network.getCookies Network.getAllCookies", Kind.READ_COOKIES, Risk.HIGH, flags=("cookie_read",))
+_add("Network.setCookie Network.setCookies Storage.setCookies Network.deleteCookies", Kind.WRITE_COOKIES, Risk.MEDIUM)
+_add("Storage.getStorageForOrigin DOMStorage.getDOMStorageItems IndexedDB.requestData CacheStorage.requestEntries Autofill.getCreditCards Autofill.getAddresses HeapProfiler.takeHeapSnapshot", Kind.READ_STORAGE, Risk.HIGH)
+_add("Accessibility.getFullAXTree Accessibility.getPartialAXTree Accessibility.queryAXTree DOM.getDocument DOM.getOuterHTML DOM.getInnerHTML DOMSnapshot.captureSnapshot Page.getResourceContent Network.getResponseBody Network.getRequestPostData FileSystem.openFile FileSystem.getDirectoryEntries", Kind.READ_PAGE, Risk.MEDIUM)
+_add("Page.captureScreenshot Page.startScreencast", Kind.SCREENSHOT, Risk.MEDIUM)
+_add("Page.printToPDF", Kind.EXPORT, Risk.MEDIUM)
+_add("Browser.setDownloadBehavior Page.setDownloadBehavior Browser.downloadWillBegin", Kind.DOWNLOAD, Risk.MEDIUM)
+_add("Target.attachToTarget Target.attachToBrowserTarget Target.attachedToTarget", Kind.ATTACH, Risk.MEDIUM, flags=("debugger_attach",))
+_add("Target.setAutoAttach Target.setDiscoverTargets", Kind.ATTACH, Risk.LOW)
+_add("Target.createTarget", Kind.NEW_TARGET)
+_add("Network.requestWillBeSent Network.responseReceived Network.requestWillBeSentExtraInfo Network.responseReceivedExtraInfo", Kind.NETWORK, Risk.MEDIUM)
+_add("Network.setExtraHTTPHeaders Fetch.enable Fetch.requestPaused Fetch.fulfillRequest Network.setRequestInterception", Kind.INTERCEPT, Risk.MEDIUM)
+_add("Browser.grantPermissions Browser.setPermission", Kind.PERMISSION, Risk.HIGH)
+_add("Security.setIgnoreCertificateErrors Security.disable Page.setBypassCSP", Kind.SECURITY, Risk.HIGH, flags=("security_override",))
+_add("Emulation.setUserAgentOverride", Kind.OTHER, Risk.LOW, flags=("ua_spoof",))
+_add("Browser.enable Page.enable Runtime.enable Network.enable Target.detachedFromTarget Inspector.enable", Kind.LIFECYCLE, Risk.INFO)
+
+ANCHOR = re.compile(rb'"method"\s*:\s*"[A-Z][A-Za-z]{1,30}\.[a-z][A-Za-z0-9]{1,40}"')
+LEVELS = 0
+
+def valid_message(obj: Any) -> bool:
+    if not isinstance(obj, dict): return False
+    method = obj.get("method")
+    if not isinstance(method, str) or "." not in method: return False
+    domain, name = method.split(".", 1)
+    if domain not in DOMAINS or not re.fullmatch(r"[a-z][A-Za-z0-9]{1,40}", name): return False
+    if "params" in obj and not isinstance(obj["params"], dict): return False
+    if "sessionId" in obj and not isinstance(obj["sessionId"], str): return False
+    if "id" in obj:
+        return isinstance(obj["id"], int) and not isinstance(obj["id"], bool) and "result" not in obj and "error" not in obj
+    return isinstance(obj.get("params"), dict) and bool(obj["params"])
+
+def parse(obj: Any, redact: bool = True, include_events: bool = True, include_other: bool = True) -> Optional[Action]:
+    if not valid_message(obj): return None
+    method = obj["method"]
+    is_command = "id" in obj
+    if not is_command and not include_events: return None
+    params = obj.get("params", {})
+    kind, risk, targ_key, detail_key, flags = _RULES.get(method, (Kind.OTHER, Risk.INFO, "", "", ()))
+    target, detail = "", ""
+    if method in ("Network.requestWillBeSent", "Network.responseReceived"):
+        req = params.get("request", {})
+        resp = params.get("response", {})
+        url = req.get("url") or resp.get("url") or ""
+        target = redact_url(url) if redact else str(url)
+        detail = str(req.get("method") or ("status=" + str(resp.get("status")) if resp else ""))
+    elif method.endswith("ExtraInfo"):
+        hdr = params.get("headers", {})
+        detail = "headers=" + ",".join(sorted(str(x) for x in hdr))
+    else:
+        value = params.get(targ_key, "") if targ_key else ""
+        if targ_key == "url": target = redact_url(str(value)) if redact else str(value)
+        elif value != "": target = redact_text(str(value)) if redact else str(value)
+        val = params.get(detail_key, "") if detail_key else ""
+        if detail_key == "text": detail = (f"[REDACTED:typed-input len={len(str(val))}]" if redact and val else str(val))
+        elif detail_key in ("expression", "source"):
+            detail = redact_text(str(val)) if redact else str(val)
+        else: detail = redact_text(str(val)) if redact else str(val)
+        if kind == Kind.CLICK:
+            target = ",".join(f"{k}={params[k]}" for k in ("x", "y", "button", "clickCount") if k in params)
+            detail = str(params.get("type", ""))
+    if kind == Kind.OTHER and not include_other: return None
+    action = Action("cdp", "command" if is_command else "event", method, kind, target, detail, risk,
+                    list(flags), session=obj.get("sessionId", ""), message_id=obj.get("id"), confidence=1.0 if method in _RULES else .6)
+    if "file:" in target.lower(): action.add_flag("file_url", Risk.MEDIUM)
+    if kind == Kind.EVALUATE:
+        exp = str(params.get("expression", params.get("source", ""))).lower()
+        for token, flag in (("document.cookie", "cookie_access"), ("localstorage", "storage_access"), ("sessionstorage", "storage_access"), ("indexeddb", "storage_access"), ("fetch(", "network_access"), ("websocket", "network_access"), ("navigator.credentials", "credential_access")):
+            if token in exp: action.add_flag(flag, Risk.HIGH)
+    return action

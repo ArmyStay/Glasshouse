@@ -1,0 +1,66 @@
+"""Normalize Playwright protocol instrumentation records."""
+from __future__ import annotations
+import re
+from typing import Any, Optional
+from .model import Action, Kind, Risk
+from .redact import redact_text, redact_typed, redact_url
+from . import cdp
+
+ANCHOR = re.compile(rb'"apiName"\s*:\s*"[A-Za-z][A-Za-z0-9_.$]{1,60}"')
+LEVELS = 1
+_NOISE = ("waitFor", "setViewportSize", "emulateMedia", "focus", "blur")
+
+def parse(obj: Any, redact: bool = True, include_events: bool = True, include_other: bool = True, all_calls: bool = False) -> Optional[Action]:
+    if not isinstance(obj, dict): return None
+    meta = obj.get("metadata")
+    if not isinstance(meta, dict) or meta.get("internal") is True or not isinstance(meta.get("apiName"), str): return None
+    api = meta["apiName"]
+    name = api.rsplit(".", 1)[-1]
+    params = obj.get("params", {})
+    if not isinstance(params, dict): return None
+    if not all_calls and name.startswith(_NOISE): return None
+    if name == "send" and "CDPSession" in api:
+        message = {"id": obj.get("id", 1), "method": params.get("method"), "params": params.get("params", {}), "sessionId": obj.get("guid", "")}
+        action = cdp.parse(message, redact=redact, include_other=include_other)
+        if action:
+            action.framework = "playwright"
+            action.session = str(obj.get("guid", ""))
+            return _metadata(action, obj, meta)
+        return None
+    rules = {
+        "goto": (Kind.NAVIGATE, Risk.LOW, "url", ""), "goBack": (Kind.NAVIGATE, Risk.LOW, "url", ""), "goForward": (Kind.NAVIGATE, Risk.LOW, "url", ""), "reload": (Kind.NAVIGATE, Risk.LOW, "url", ""),
+        "fill": (Kind.TYPE, Risk.MEDIUM, "selector", "value"), "type": (Kind.TYPE, Risk.MEDIUM, "selector", "text"), "press": (Kind.TYPE, Risk.MEDIUM, "selector", "key"), "insertText": (Kind.TYPE, Risk.MEDIUM, "", "text"),
+        "click": (Kind.CLICK, Risk.LOW, "selector", ""), "dblclick": (Kind.CLICK, Risk.LOW, "selector", ""), "tap": (Kind.CLICK, Risk.LOW, "selector", ""), "check": (Kind.CLICK, Risk.LOW, "selector", ""), "uncheck": (Kind.CLICK, Risk.LOW, "selector", ""),
+        "selectOption": (Kind.SELECT, Risk.LOW, "selector", "value"), "evaluate": (Kind.EVALUATE, Risk.MEDIUM, "", "expression"), "evaluateAll": (Kind.EVALUATE, Risk.MEDIUM, "", "expression"), "evalOnSelector": (Kind.EVALUATE, Risk.MEDIUM, "selector", "expression"), "addInitScript": (Kind.EVALUATE, Risk.MEDIUM, "", "script"), "addScriptTag": (Kind.EVALUATE, Risk.MEDIUM, "url", "content"),
+        "cookies": (Kind.READ_COOKIES, Risk.HIGH, "", ""), "addCookies": (Kind.WRITE_COOKIES, Risk.MEDIUM, "", ""), "clearCookies": (Kind.WRITE_COOKIES, Risk.MEDIUM, "", ""), "screenshot": (Kind.SCREENSHOT, Risk.MEDIUM, "path", ""), "pdf": (Kind.EXPORT, Risk.MEDIUM, "path", ""),
+        "content": (Kind.READ_PAGE, Risk.MEDIUM, "", ""), "innerText": (Kind.READ_PAGE, Risk.MEDIUM, "selector", ""), "innerHTML": (Kind.READ_PAGE, Risk.MEDIUM, "selector", ""), "textContent": (Kind.READ_PAGE, Risk.MEDIUM, "selector", ""), "inputValue": (Kind.READ_PAGE, Risk.MEDIUM, "selector", ""), "ariaSnapshot": (Kind.READ_PAGE, Risk.MEDIUM, "", ""), "accessibility": (Kind.READ_PAGE, Risk.MEDIUM, "", ""),
+        "setInputFiles": (Kind.UPLOAD, Risk.HIGH, "selector", "files"), "newCDPSession": (Kind.ATTACH, Risk.MEDIUM, "", ""), "route": (Kind.INTERCEPT, Risk.MEDIUM, "url", ""), "routeFromHAR": (Kind.INTERCEPT, Risk.MEDIUM, "har", ""), "exposeFunction": (Kind.OTHER, Risk.LOW, "name", ""), "exposeBinding": (Kind.OTHER, Risk.LOW, "name", ""), "grantPermissions": (Kind.PERMISSION, Risk.HIGH, "", "permissions"), "setExtraHTTPHeaders": (Kind.INTERCEPT, Risk.MEDIUM, "", ""), "request": (Kind.NETWORK, Risk.LOW, "url", "method"), "fetch": (Kind.NETWORK, Risk.LOW, "url", "method"), "launch": (Kind.LIFECYCLE, Risk.INFO, "", ""), "launchPersistentContext": (Kind.LIFECYCLE, Risk.INFO, "", ""), "newContext": (Kind.LIFECYCLE, Risk.INFO, "", ""), "newPage": (Kind.LIFECYCLE, Risk.INFO, "", ""), "close": (Kind.LIFECYCLE, Risk.INFO, "", "")}
+    if name not in rules:
+        if not include_other: return None
+        kind, risk, tkey, dkey = Kind.OTHER, Risk.INFO, "", ""
+    else: kind, risk, tkey, dkey = rules[name]
+    target = params.get(tkey, "") if tkey else ""
+    detail = params.get(dkey, "") if dkey else ""
+    if isinstance(target, (dict, list)): target = str(target)
+    if isinstance(detail, (dict, list)): detail = str(detail)
+    if name in ("goto", "goBack", "goForward", "reload") and target: target = redact_url(str(target)) if redact else str(target)
+    elif name in ("fill", "type", "insertText") and detail: detail = redact_typed(detail, str(target), redact) if redact else str(detail)
+    elif redact: target, detail = redact_text(str(target)), redact_text(str(detail))
+    if name in ("click", "dblclick", "tap"):
+        coords = [f"{k}={params[k]}" for k in ("x", "y") if k in params]
+        if coords: target = ",".join(coords)
+    action = Action("playwright", "call", api, kind, str(target), str(detail), risk, session=str(obj.get("guid", "")), message_id=obj.get("id"), confidence=1.0 if name in rules else .6)
+    if kind == Kind.TYPE: action.add_flag("text_input", Risk.MEDIUM)
+    if name in ("exposeFunction", "exposeBinding"): action.add_flag("binding")
+    if name == "setInputFiles": action.add_flag("file_upload", Risk.HIGH)
+    return _metadata(action, obj, meta)
+
+def _metadata(action: Action, obj: dict, meta: dict) -> Action:
+    wt = meta.get("wallTime")
+    if isinstance(wt, (int, float)) and 1e12 < wt < 4e12: action.timestamp_ms = int(wt)
+    loc = meta.get("location")
+    if isinstance(loc, dict):
+        file, line = loc.get("file"), loc.get("line")
+        if file is not None: action.source = f"{file}:{line}" if line is not None else str(file)
+    if isinstance(obj.get("id"), int): action.message_id = obj["id"]
+    return action
