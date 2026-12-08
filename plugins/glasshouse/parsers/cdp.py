@@ -62,6 +62,16 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
         url = req.get("url") or resp.get("url") or ""
         target = redact_url(url) if redact else str(url)
         detail = str(req.get("method") or ("status=" + str(resp.get("status")) if resp else ""))
+    elif method in ("Page.frameNavigated", "Page.frameRequestedNavigation"):
+        frame = params.get("frame", {})
+        url = frame.get("url", "") if isinstance(frame, dict) else ""
+        target = redact_url(str(url)) if redact else str(url)
+        detail = str(frame.get("name", "")) if isinstance(frame, dict) else ""
+    elif method in ("Input.dispatchKeyEvent", "Input.insertText", "Input.imeSetComposition"):
+        # CDP key events can contain each typed character, and unlike a
+        # Playwright fill call they carry no reliable selector to assess.
+        typed = params.get("text", params.get("unmodifiedText", ""))
+        detail = f"[REDACTED:typed-input len={len(str(typed))}]" if redact and typed else str(typed)
     elif method.endswith("ExtraInfo"):
         hdr = params.get("headers", {})
         detail = "headers=" + ",".join(sorted(str(x) for x in hdr))

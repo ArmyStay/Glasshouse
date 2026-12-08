@@ -19,14 +19,29 @@ If PowerShell blocks activation, either use `Set-ExecutionPolicy -Scope CurrentU
 
 Install VirtualBox and create a **disposable** Windows 10/11 VM. Allocate about 6–8 GB RAM and sufficient disk space; keep the host comfortable under its 16 GB RAM limit. Take a clean VM snapshot before the experiment. Install Google Chrome or Microsoft Edge in the guest.
 
-Install Node.js LTS and Python in the guest, then install Playwright and its browser:
+Install Python in the guest, then install Playwright and its Chromium browser into the same Python environment:
 
 ```powershell
-npm install --global playwright
-npx playwright install chromium
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install playwright
+python -m playwright install chromium
 ```
 
-If you use an existing Chrome/Edge installation instead, retain the exact version and executable path in your lab notes. This prototype's parser tests do not require a browser installation.
+The repository includes a local-only harmless demo. In one PowerShell window, start the canary server:
+
+```powershell
+python .\demo\canary_server.py
+```
+
+In a second PowerShell window, run the Playwright scenario:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python .\demo\agent_session.py
+```
+
+Expected output includes the page title `Glasshouse Local Canary`, the result containing `glasshouse-demo-42`, and a cookie name `glasshouse_canary`. The dummy cookie value and screenshot are only for the disposable test. The screenshot is written to the system temporary folder, not into the repository. Keep the process alive after the scenario if you plan to capture memory. If you use an existing Chrome/Edge installation instead, retain the exact version and executable path in your lab notes. This prototype's parser tests do not require a browser installation.
 
 ## 2. First go/no-go: verify that the driver retains protocol records
 
