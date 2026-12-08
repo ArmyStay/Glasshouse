@@ -12,9 +12,10 @@ from playwright.sync_api import sync_playwright
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8765/")
-    parser.add_argument("--marker", help="Unique dummy marker; generated as a GUID if omitted")
-    parser.add_argument("--remote-debugging-port", default="0",
-                        help="Pass a Chromium remote-debugging port argument (default: 0 for an ephemeral listener)")
+    parser.add_argument("--marker", help="Unique dummy marker; generated as a GUID if omitted (printed, not used as a process label)")
+    parser.add_argument("--browser-debug-port", default=None, metavar="PORT",
+                        help="Opt-in: pass a Chromium --remote-debugging-port argument to the launched browser. "
+                             "Omit for an honest unlabelled run (Playwright's own pipe transport only).")
     parser.add_argument("--hold-seconds", type=int, default=180,
                         help="Keep controller/browser alive this long after the actions (default: 180; 0 disables the timed hold)")
     parser.add_argument("--wait-for-enter", action="store_true",
@@ -26,9 +27,10 @@ def main():
     screenshot = Path(tempfile.gettempdir()) / "glasshouse-canary.png"
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            headless=True, args=[f"--remote-debugging-port={args.remote_debugging_port}"]
-        )
+        launch_args = []
+        if args.browser_debug_port is not None:
+            launch_args.append(f"--remote-debugging-port={args.browser_debug_port}")
+        browser = playwright.chromium.launch(headless=True, args=launch_args)
         try:
             context = browser.new_context()
             page = context.new_page()
