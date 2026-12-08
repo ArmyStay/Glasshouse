@@ -10,7 +10,7 @@ $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
 if (-not $pythonCommand) {
     $failures.Add("MISSING: Python executable '$Python' was not found.")
 } else {
-    $version = & $pythonCommand.Source -c "from importlib.metadata import version; print(version('volatility3'))" 2>$null
+    $version = & $pythonCommand.Source -c "import volatility3, volatility3.framework; from importlib.metadata import version; print(version('volatility3'))" 2>$null
     if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "2.28.2") {
         $failures.Add("MISSING: Python cannot import volatility3 distribution 2.28.2 (the PyPI package version corresponding to Volatility 3 framework 2.28.2).")
     } else {

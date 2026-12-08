@@ -46,6 +46,10 @@ try {
     $canaryStderr = Join-Path $RunDir "canary.stderr.log"
     $agentLog = Join-Path $RunDir "guest-agent.log"
 
+    $canaryUri = [Uri]$CanaryUrl
+    if ($canaryUri.Scheme -ne "http" -or $canaryUri.Port -ne $CanaryPort) {
+        throw "CanaryUrl must be an http URL using the selected canary port $CanaryPort."
+    }
     $canaryScript = Join-Path $RepoRoot "demo\canary_server.py"
     $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
         -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
@@ -65,7 +69,7 @@ try {
     # Run inside the Windows guest so the driver/browser are actually present in the VM dump.
     $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $GuestRepoPath, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog) -ScriptBlock {
         param($VBox, $VM, $GuestPy, $User, $Password, $GuestRepo, $Agent, $Url, $Hold, $Log)
-        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password --cwd $GuestRepo `
+        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password `
             --wait-exit --wait-stdout --wait-stderr -- $Agent --url $Url --remote-debugging-port 0 --hold-seconds $Hold 2>&1
         $code = $LASTEXITCODE
         $output | Out-File -FilePath $Log -Encoding utf8

@@ -1,6 +1,6 @@
 # Windows lab: validating Glasshouse against a real memory image
 
-This guide is for a Windows analysis laptop and a disposable Windows guest VM. Do not use a computer or image you are not authorized to examine. A full memory image can contain passwords, browser sessions, private messages, and other sensitive data.
+This guide is for a Windows analysis laptop and a disposable Windows guest VM. Do not use a computer or image you are not authorized to examine. A full memory image can contain passwords, browser sessions, private messages, and other sensitive data. The supported one-command host workflow is documented in [lab/README.md](../lab/README.md); it launches the demo inside the guest via Guest Additions so its process memory is actually present in the captured VM core.
 
 ## 1. Prepare the analysis host
 
@@ -11,7 +11,6 @@ py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements-dev.txt
-python -m pip install volatility3
 python -m pytest -q
 ```
 

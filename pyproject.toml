@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "glasshouse-forensics"
+version = "0.1.0"
+description = "Volatility 3 plugin for recovering browser automation control-plane evidence"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = ["volatility3==2.28.2"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["plugins"]
+addopts = "-ra"
+
+[tool.setuptools.packages.find]
+where = ["plugins"]
+include = ["glasshouse*"]
