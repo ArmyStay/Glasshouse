@@ -32,6 +32,16 @@ def aggregate_hits(hits, all_hits=False):
     return list(counts.values())
 
 
+def _is_loopback(address) -> bool:
+    """Any loopback form: 127.0.0.0/8, ::1, IPv4-mapped ::ffff:127.x.x.x."""
+    text = str(address).strip().lower()
+    if text in ("localhost", "::1", "0:0:0:0:0:0:0:1"):
+        return True
+    if text.startswith("::ffff:"):
+        text = text[7:]
+    return text.startswith("127.")
+
+
 class ControlPlane(interfaces.plugins.PluginInterface):
     """Scan likely browser and controller processes, returning normalized events."""
     _required_framework_version = (2, 0, 0)
@@ -104,7 +114,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 yield proc, pid, name, command, classification.role, classification.evidence
 
     def _network_actions(self, browser_pids, process_info):
-        """Report only sockets explicitly correlated to a CDP debug port."""
+        """Correlate netscan sockets with browser remote-debugging activity.
+
+        Volatility emits listening sockets as bare ``_TCP_LISTENER`` objects
+        and only endpoints as ``_TCP_ENDPOINT`` (which subclass the listener
+        type), so both pools must be read.  A browser-owned listener with no
+        debugging flag at all is itself evidence: tools like CDP-Enable-BOF
+        turn CDP on inside a running browser at runtime, leaving the socket
+        but no command-line flag (and Chrome 136+ ignores the flag for the
+        default profile anyway).
+        """
         kernel_name = self.config["kernel"]
         try:
             table = netscan.NetScan.create_netscan_symbol_table(self.context, kernel_name, self.config_path)
@@ -117,62 +136,95 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         dynamic_port_pids = set()
         for pid, (_name, command) in browser_pids.items():
             declared = [int(value) for value in re.findall(
-                r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", command.lower()
+                r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", (command or "").lower()
             )]
             expected_ports.update(port for port in declared if port > 0)
             if 0 in declared:
                 dynamic_port_pids.add(pid)
 
-        # A fixed declared port is exact evidence. Port zero asks Chromium to
+        # A fixed declared port is exact evidence.  Port zero asks Chromium to
         # bind an ephemeral listener, so correlate that PID's listener first,
-        # then accept only loopback endpoints targeting the discovered port.
-        listeners = []
-        candidate_endpoints = []
+        # then accept endpoints targeting the discovered ports.
+        listeners = []             # (pid, local_addr, local_port, matched_flag)
+        inbound = []               # browser-owned sockets accepted on a correlated port
+        candidate_endpoints = []   # (pid, local_addr, local_port, remote_addr, remote_port, state)
         object_errors = 0
         for obj in objects:
             try:
-                if isinstance(obj, network._TCP_ENDPOINT):
-                    pid = int(obj.get_owner_pid())
-                    local_port = int(obj.LocalPort)
-                    remote_port = int(obj.RemotePort)
-                    local_addr = obj.get_local_address()
-                    remote_addr = obj.get_remote_address()
-                    try:
-                        state = str(obj.State.description).upper()
-                    except Exception:
-                        state = "UNKNOWN"
-                    if "LISTEN" in state and pid in browser_pids and (
-                        local_port in expected_ports or pid in dynamic_port_pids
-                    ):
+                is_endpoint = isinstance(obj, network._TCP_ENDPOINT)
+                if not is_endpoint and not isinstance(obj, network._TCP_LISTENER):
+                    continue
+                pid = int(obj.get_owner_pid())
+                local_port = int(obj.LocalPort)
+                local_addr = obj.get_local_address()
+                if not is_endpoint:
+                    # Bare TcpL pool object: a listener with no endpoint record.
+                    if pid in browser_pids:
+                        listeners.append((pid, local_addr, local_port, None))
+                    continue
+                remote_port = int(obj.RemotePort)
+                remote_addr = obj.get_remote_address()
+                try:
+                    state = str(obj.State.description).upper()
+                except Exception:
+                    state = "UNKNOWN"
+                if "LISTEN" in state:
+                    if pid in browser_pids:
                         listeners.append((pid, local_addr, local_port, obj))
-                    elif (pid not in browser_pids
-                          and str(remote_addr) in ("127.0.0.1", "::1", "localhost")):
-                        candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
+                elif pid in browser_pids:
+                    # Accepted connection to a browser socket (e.g. a remote
+                    # client of a debug port bound to 0.0.0.0); scored below.
+                    inbound.append((pid, local_addr, local_port, remote_addr, remote_port, state))
+                elif pid not in browser_pids:
+                    candidate_endpoints.append((pid, local_addr, local_port, remote_addr, remote_port, state))
             except Exception:
                 object_errors += 1
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
-        correlated_ports = expected_ports | {port for _pid, _address, port, _obj in listeners}
+
+        def _matched(pid, port):
+            return port in expected_ports or pid in dynamic_port_pids
+
+        correlated_ports = set(expected_ports)
+        correlated_ports.update(port for pid, _address, port, _obj in listeners if _matched(pid, port))
         endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
+        inbound = [item for item in inbound if item[2] in correlated_ports]
 
         actions = []
-        for pid, address, port, _obj in listeners:
+        for pid, address, port, obj in listeners:
             display_address = str(address) if address is not None else "unknown"
+            if _matched(pid, port):
+                detail = ("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
+                          else "listener matches browser remote-debugging-port")
+                flags = ["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else [])
+                confidence = .55 if pid in dynamic_port_pids else .7
+            else:
+                detail = "browser-owned TCP listener with no matching --remote-debugging-port flag (possible in-process CDP enablement)"
+                flags = ["debug_port_listener", "no_debug_port_flag"]
+                confidence = .45
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_listener", Kind.NETWORK,
-                target=f"{display_address}:{port}",
-                detail=("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
-                        else "listener matches browser remote-debugging-port"),
-                risk=Risk.MEDIUM, flags=["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else []),
-                confidence=.55 if pid in dynamic_port_pids else .7,
+                target=f"{display_address}:{port}", detail=detail,
+                risk=Risk.MEDIUM, flags=flags, confidence=confidence,
+            )))
+        for pid, local_addr, local_port, remote_addr, remote_port, state in inbound:
+            actions.append((pid, browser_pids[pid][0], Action(
+                "network", "observation", "TCP.debug_client", Kind.NETWORK,
+                target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
+                detail=(f"connection to browser debug port from {remote_addr} ({state}); "
+                        f"covers remote clients of listeners bound to 0.0.0.0"),
+                risk=Risk.MEDIUM, flags=["debug_port_client", "inbound_debug_connection"], confidence=.65,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
-            process_name = process_info.get(pid, ("unknown.exe", "", "uncertain", []))[0]
+            process_name = process_info.get(pid, ("unknown.exe",))[0]
+            loopback = _is_loopback(remote_addr)
             actions.append((pid, process_name, Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
-                detail=f"loopback connection to browser debug port {remote_port} ({state})",
-                risk=Risk.MEDIUM, flags=["debug_port_client"], confidence=.65,
+                detail=(f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port {remote_port} ({state})"),
+                risk=Risk.MEDIUM,
+                flags=["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"]),
+                confidence=.65 if loopback else .5,
             )))
         return actions
 

@@ -111,7 +111,6 @@ def test_redact_text_is_roughly_linear():
 
 
 # ------------------------------------------------------------------- attribution
-@bug("EPROCESS.ImageFileName holds 15 bytes, so these names never reach BROWSER_NAMES intact")
 @pytest.mark.parametrize("kernel_name,cmd", [
     ("msedgewebview2.", r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\msedgewebview2.exe --type=renderer"),
     ("headless_shell.", r"C:\ms-playwright\chromium_headless_shell-1169\chrome-win\headless_shell.exe --remote-debugging-pipe"),
@@ -121,7 +120,6 @@ def test_browser_roles_survive_kernel_name_truncation(kernel_name, cmd):
 
 
 # ------------------------------------------------------------------------ netscan
-@bug("netscan reports listeners as bare _TCP_LISTENER objects; the plugin only inspects _TCP_ENDPOINT")
 def test_bare_tcp_listener_is_reported_as_debug_listener(monkeypatch):
     import volatility3.plugins
     volatility3.plugins.__path__.append(str(ROOT / "plugins"))

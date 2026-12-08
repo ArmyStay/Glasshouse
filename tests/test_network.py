@@ -71,11 +71,50 @@ def test_all_hits_preserves_each_duplicate_offset_and_default_groups():
     assert [(hit.offset, count) for hit, count in ungrouped] == [(0x10, 1), (0x20, 1)]
 
 
-def test_listener_without_debug_command_line_is_not_reported_as_control_plane(monkeypatch):
+def test_browser_listener_without_debug_flag_is_reported_as_possible_inprocess_cdp(monkeypatch):
+    # Review (Dec 2026): CDP-Enable-BOF turns CDP on inside a running browser
+    # at runtime, leaving a listener and no command-line flag at all.  The old
+    # behaviour (silence) was a blind spot; the listener is now reported as a
+    # lower-confidence observation with an explicit no_debug_port_flag marker.
     monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
     monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
     monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
     monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter([FakeListener(5, 8080)]))
     plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
     rows = controlplane.ControlPlane._network_actions(plugin, {5: ("chrome.exe", "chrome.exe")}, {5: ("chrome.exe", "chrome.exe")})
-    assert rows == []
+    assert [row[2].method for row in rows] == ["TCP.debug_listener"]
+    row = rows[0][2]
+    assert "no_debug_port_flag" in row.flags and "debug_port_listener" in row.flags
+    assert row.confidence < 0.7
+
+
+def test_remote_client_of_zero_bound_browser_is_reported_inbound(monkeypatch):
+    # A remote client of a browser bound to 0.0.0.0 shows up as the browser's
+    # accepted socket; the old loopback-only client pass returned nothing.
+    objs = [FakeEndpoint(10, 9333, 51000, "LISTEN"), FakeEndpoint(10, 9333, 53000, "ESTABLISHED")]
+    objs[1].get_remote_address = lambda: "203.0.113.9"
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {10: ("chrome.exe", "chrome.exe --remote-debugging-port=9333")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, browser)
+    clients = [row for row in rows if row[2].method == "TCP.debug_client"]
+    assert len(clients) == 1
+    assert "inbound_debug_connection" in clients[0][2].flags
+    assert "203.0.113.9" in clients[0][2].detail
+
+
+def test_loopback_variants_are_all_recognised_as_debug_clients(monkeypatch):
+    for remote in ("127.0.0.2", "::ffff:127.0.0.1", "127.0.0.1"):
+        objs = [FakeEndpoint(10, 49000, 0, "LISTEN"), FakeEndpoint(11, 51000, 49000, "ESTABLISHED")]
+        objs[1].get_remote_address = lambda r=remote: r
+        monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+        monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+        monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+        plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+        rows = controlplane.ControlPlane._network_actions(plugin, {10: ("chrome.exe", "chrome.exe --remote-debugging-port=0")},
+                                                         {11: ("python.exe", "driver")})
+        clients = [row for row in rows if row[2].method == "TCP.debug_client" and row[0] == 11]
+        assert len(clients) == 1, remote
+        assert "non_loopback_debug_target" not in clients[0][2].flags
