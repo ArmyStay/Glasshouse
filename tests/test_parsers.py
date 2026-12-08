@@ -97,6 +97,39 @@ def test_scanner_cdp_playwright_and_static_decoy():
     assert {h.action.framework for h in hits} == {"cdp", "playwright"}
 
 
+def test_string_table_method_names_without_json_framing_are_rejected():
+    blob = b"Page.navigate\x00Input.insertText\x00Runtime.evaluate\x00Network.requestWillBeSent\x00"
+    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))], chunk_size=128, overlap=16)
+    assert list(scanner.scan()) == []
+    assert scanner.stats["hits"] == 0
+
+
+def test_truncated_json_and_deeply_nested_braces_do_not_crash():
+    truncated = b'prefix {"id":3,"method":"Page.navigate","params":{"url":"https://broken.test'
+    assert list(MemoryScanner(lambda o, n: truncated[o:o+n], [Region(0, len(truncated))],
+                              chunk_size=48, overlap=16).scan()) == []
+    deep = b'{"id":5,"method":"Page.navigate","params":' + b'{"x":' * 1100 + b'0' + b'}' * 1100 + b'}'
+    scanner = MemoryScanner(lambda o, n: deep[o:o+n], [Region(0, len(deep))], chunk_size=len(deep) + 1,
+                            overlap=0)
+    assert list(scanner.scan()) == []
+
+
+def test_json_anchor_with_wrong_shape_is_rejected():
+    wrong_shape = b'{"id":3,"method":"Page.navigate","params":[]}'
+    scanner = MemoryScanner(lambda o, n: wrong_shape[o:o+n], [Region(0, len(wrong_shape))])
+    assert list(scanner.scan()) == []
+    assert scanner.stats["rejected_candidates"]["cdp"] >= 1
+
+
+def test_message_split_across_overlap_window_is_recovered_once():
+    message = b'{"id":88,"method":"Page.navigate","params":{"url":"https://overlap.test"}}'
+    blob = b"X" * 100 + message + b"Y" * 80
+    hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))],
+                              chunk_size=128, overlap=64).scan())
+    assert len(hits) == 1
+    assert hits[0].offset == 100 and hits[0].action.message_id == 88
+
+
 def test_scanner_finds_record_crossing_chunk_boundary_once():
     first = b"A" * 60 + b'{"id":7,"method":"Page.navigate","params":{"url":"https://crossing.test"}}'
     second = b"B" * 70 + b'{"id":8,"method":"Page.reload","params":{}}'

@@ -48,6 +48,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
             requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
+            requirements.BooleanRequirement(name="stats", description="Log scanner candidate/rejection/hit summary", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
             requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
@@ -182,14 +183,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         except Exception as exc:
             vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unscanned_bytes=unknown",
                            pid, type(exc).__name__)
-            return []
+            return [], {}
         try:
             vad_root = proc.get_vad_root()
             vad_iter = iter(vad_root.traverse())
         except Exception as exc:
             vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unscanned_bytes=unknown",
                            pid, type(exc).__name__)
-            return []
+            return [], {}
         regions = []
         vad_errors = 0
         vad_error_bytes = 0
@@ -241,7 +242,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 stats["bytes_read_errors"], stats["bytes_empty_reads"], stats["finder_errors"],
                 stats["parser_errors"], stats["regions_over_max_region"],
             )
-        return hits
+        return hits, stats
 
     def run(self):
         columns = [(name, kind) for name, kind in (("PID", int), ("Process", str), ("Role", str), ("Role evidence", str), ("Time (ms)", int), ("Framework", str), ("Action", str), ("Method", str), ("Target", str), ("Detail", str), ("Risk", str), ("Flags", str), ("Count", int), ("Offset", format_hints.Hex))]
@@ -251,8 +252,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
+            stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
+            parser_exceptions = 0
             for proc, pid, name, command, role, role_evidence in candidates:
-                hits = self._scan_process(proc, pid, name)
+                hits, scan_stats = self._scan_process(proc, pid, name)
+                for key in stats_totals:
+                    for parser_name, value in scan_stats.get(key, {}).items():
+                        stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
+                parser_exceptions += scan_stats.get("parser_errors", 0)
                 for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
                     evidence_records.append(EvidenceRecord(pid, name, hit.offset, action))
@@ -261,6 +268,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                               "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
                               "session": action.session, "message_id": action.message_id, "source": action.source, "confidence": action.confidence}
                     all_records.append(record)
+            if self.config.get("stats", False):
+                for parser_name in ("cdp", "playwright"):
+                    vollog.info(
+                        "Glasshouse stats %s: candidate_anchors=%d finder_failures=%d parser_rejections=%d hits=%d parser_exceptions=%d",
+                        parser_name, stats_totals["candidate_anchors"].get(parser_name, 0),
+                        stats_totals["finder_errors_by_parser"].get(parser_name, 0),
+                        stats_totals["rejected_candidates"].get(parser_name, 0),
+                        stats_totals["hits_by_parser"].get(parser_name, 0), parser_exceptions,
+                    )
             if not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,

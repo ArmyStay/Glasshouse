@@ -51,6 +51,7 @@ class MemoryScanner:
         self.stats = {}
 
     def scan(self) -> Iterator[Hit]:
+        parser_names = {parser: getattr(parser, "NAME", parser.__name__.rsplit(".", 1)[-1]) for parser in self.parsers}
         self.stats = {
             "regions_scanned": 0,
             "regions_over_max_region": 0,
@@ -63,9 +64,11 @@ class MemoryScanner:
             "bytes_read_errors": 0,
             "bytes_empty_reads": 0,
             "finder_errors": 0,
+            "finder_errors_by_parser": {name: 0 for name in parser_names.values()},
             "parser_errors": 0,
-            "candidate_anchors": {getattr(parser, "NAME", parser.__name__): 0 for parser in self.parsers},
-            "rejected_candidates": {getattr(parser, "NAME", parser.__name__): 0 for parser in self.parsers},
+            "candidate_anchors": {name: 0 for name in parser_names.values()},
+            "rejected_candidates": {name: 0 for name in parser_names.values()},
+            "hits_by_parser": {name: 0 for name in parser_names.values()},
             "hits": 0,
         }
         for region in self.regions:
@@ -108,13 +111,14 @@ class MemoryScanner:
                 playwright_ranges = []
                 parsers = sorted(self.parsers, key=lambda parser: 0 if parser is playwright else 1)
                 for parser in parsers:
-                    parser_name = getattr(parser, "NAME", parser.__name__)
+                    parser_name = parser_names[parser]
                     for match in parser.ANCHOR.finditer(data):
                         self.stats["candidate_anchors"][parser_name] += 1
                         try:
                             found = finder.find(match.start(), levels=parser.LEVELS)
                         except (ValueError, TypeError, RecursionError):
                             self.stats["finder_errors"] += 1
+                            self.stats["finder_errors_by_parser"][parser_name] += 1
                             continue
                         if not found:
                             self.stats["rejected_candidates"][parser_name] += 1
@@ -143,6 +147,7 @@ class MemoryScanner:
                             continue
                         seen.add(absolute_start)
                         self.stats["hits"] += 1
+                        self.stats["hits_by_parser"][parser_name] += 1
                         yield Hit(absolute_start, action)
                 rel += step
                 next_rel = rel + step
