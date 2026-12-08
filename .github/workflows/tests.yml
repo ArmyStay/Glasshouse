@@ -26,6 +26,10 @@ jobs:
           test_status=$?
           set -e
           cat "$RUNNER_TEMP/pytest-report.txt"
+          if [ "$test_status" -ne 0 ]; then
+            failure_summary=$(grep -E '^(FAILED|ERROR)' "$RUNNER_TEMP/pytest-report.txt" | tr '\n' ';' | cut -c1-1000)
+            echo "::error title=pytest failure summary::$failure_summary"
+          fi
           {
             echo "### pytest output (Python ${{ matrix.python-version }})"
             echo '```text'
