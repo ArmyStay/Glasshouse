@@ -6,7 +6,7 @@ The spike runs the browser driver **inside** a running Windows guest, then captu
 
 - Windows host with Python, `vol.exe`, VirtualBox `VBoxManage.exe`, and the Glasshouse repository.
 - A running Windows VM with Guest Additions, Python, Playwright plus its Chromium installation, and this repository available at a shared path.
-- A Windows symbol table already present in the Volatility cache. The preflight checks for cached files under the framework's `symbols/windows` directory.
+- A Windows symbol table already present in the Volatility cache is recommended. The preflight checks this by default; `spike.ps1` allows a cold cache for a first capture and then relies on `windows.info` to fetch/build symbols, so symbol-server access is required when the cache is empty.
 - Guest-to-host HTTP access to the canary address. With the default VirtualBox NAT adapter, `http://10.0.2.2:8765/` commonly reaches a host service bound to `0.0.0.0`; host firewall policy may need a narrowly scoped lab rule.
 
 Install the package versions in the repository environment. The PyPI distribution is version `volatility3==2.28.2` (the Volatility 3 framework release is commonly referred to as 2.28.2); there is no PyPI distribution version 3.28.2. The scripts check/pin the real distribution version to avoid a guaranteed install failure.
@@ -23,7 +23,7 @@ Then invoke the complete capture and analysis from the host (replace VM/path val
 .\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/"
 ```
 
-The script prompts for the guest's Windows account used by `VBoxManage guestcontrol`; it does not save the password. The guest path must be accessible to that account, typically through a VirtualBox shared folder. The driver launches Chromium with `--remote-debugging-port=0` and holds it open while `VBoxManage debugvm ... dumpvmcore` captures the guest. The script then runs `windows.info`, `windows.pslist`, and Glasshouse.
+The script prompts for the guest's Windows account used by `VBoxManage guestcontrol`; it does not save the password. The guest path must be accessible to that account, typically through a VirtualBox shared folder. The driver receives a generated `playwright-glasshouse-<GUID>` dummy marker, which makes the Python driver command line match automatic controller attribution; it launches Chromium with `--remote-debugging-port=0` and holds it open while `VBoxManage debugvm ... dumpvmcore` captures the guest. The script then runs `windows.info`, `windows.pslist`, and Glasshouse.
 
 Each invocation creates `results/run-<timestamp>/` with `mem.elf`, `glasshouse.jsonl`, `SUMMARY.md`, and console/Volatility/guest/canary logs. Treat the directory as sensitive forensic evidence. It is ignored by Git; do not attach private memory images to a public issue or PR.
 

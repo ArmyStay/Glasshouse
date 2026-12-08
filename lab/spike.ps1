@@ -31,7 +31,7 @@ function Invoke-LoggedNative {
 
 try {
     $powerShellHost = (Get-Process -Id $PID).Path
-    & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check.ps1") -Python $Python -CanaryPort $CanaryPort
+    & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check.ps1") -Python $Python -CanaryPort $CanaryPort -AllowColdSymbols
     if ($LASTEXITCODE -ne 0) { throw "Lab preflight failed." }
     $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
     $vbox = $vboxCommand.Source
@@ -65,12 +65,14 @@ try {
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
     $guestUser = if ($credential.UserName.Contains("\")) { $credential.UserName.Split("\")[-1] } else { $credential.UserName }
     $guestAgent = "$GuestRepoPath\demo\agent_session.py"
+    $marker = "playwright-glasshouse-" + [Guid]::NewGuid().ToString()
 
     # Run inside the Windows guest so the driver/browser are actually present in the VM dump.
-    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $GuestRepoPath, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog) -ScriptBlock {
-        param($VBox, $VM, $GuestPy, $User, $Password, $GuestRepo, $Agent, $Url, $Hold, $Log)
+    # The synthetic marker also leaves a clear Playwright attribution token in the driver command line.
+    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $GuestRepoPath, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $marker) -ScriptBlock {
+        param($VBox, $VM, $GuestPy, $User, $Password, $GuestRepo, $Agent, $Url, $Hold, $Log, $Marker)
         $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password `
-            --wait-exit --wait-stdout --wait-stderr -- $Agent --url $Url --remote-debugging-port 0 --hold-seconds $Hold 2>&1
+            --wait-exit --wait-stdout --wait-stderr -- $Agent --url $Url --marker $Marker --remote-debugging-port 0 --hold-seconds $Hold 2>&1
         $code = $LASTEXITCODE
         $output | Out-File -FilePath $Log -Encoding utf8
         if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
@@ -105,6 +107,7 @@ try {
     $summary.Add("")
     $summary.Add("- Run: $RunName")
     $summary.Add("- VM: $VmName")
+    $summary.Add("- Synthetic marker: $marker")
     $summary.Add("- Core: mem.elf")
     $summary.Add("- JSONL records: $($records.Count)")
     $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")

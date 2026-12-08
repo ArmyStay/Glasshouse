@@ -49,11 +49,13 @@ class JsonObjectFinder:
         max_back: int = 1 << 16,
         max_len: int = 1 << 20,
         max_candidates: int = 32,
+        max_depth: int = 128,
     ) -> None:
         self._data = data
         self._max_back = max_back
         self._max_len = max_len
         self._max_candidates = max_candidates
+        self._max_depth = max_depth
         self._cache: Dict[int, Tuple[int, Any]] = {}
         self._bad: Set[int] = set()
 
@@ -136,6 +138,30 @@ class JsonObjectFinder:
             i -= 1
         return None
 
+    def _depth_exceeds_limit(self, text: str) -> bool:
+        """Reject pathological nesting before invoking the JSON decoder."""
+        depth = 0
+        in_string = False
+        escaped = False
+        for char in text:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char in "{[":
+                depth += 1
+                if depth > self._max_depth:
+                    return True
+            elif char in "}]":
+                depth = max(0, depth - 1)
+        return False
+
     def _try(self, start: Optional[int], pos: int) -> Optional[Result]:
         if start is None or start < 0:
             return None
@@ -150,6 +176,9 @@ class JsonObjectFinder:
                 return None
             try:
                 text = raw.decode("utf-8", "replace")
+                if self._depth_exceeds_limit(text):
+                    self._bad.add(start)
+                    return None
                 obj, end_chars = _DECODER.raw_decode(text)
             except (ValueError, RecursionError):
                 # Truncated object, or not JSON at all.
