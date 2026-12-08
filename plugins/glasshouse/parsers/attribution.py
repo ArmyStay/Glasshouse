@@ -152,6 +152,11 @@ def classify_process(
     evidence.extend("parent_marker:" + marker for marker in parent_markers)
     child_signals = list(child_signals or ())
     evidence.extend(child_signals)
+    # "child_is_browser" alone is weak (shells launch browsers too); a debug
+    # transport or controller marker in a child is strong, and a runtime
+    # spawning anything browser-shaped is still worth scanning.
+    strong_child_signals = [signal for signal in child_signals if signal != "child_is_browser"]
+    child_selected = bool(strong_child_signals) or (is_runtime and bool(child_signals))
 
     if is_browser:
         role = "browser"
@@ -174,9 +179,9 @@ def classify_process(
     elif scope == "browsers":
         selected = role == "browser"
     elif scope == "controllers":
-        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_signals)) or parent_runtime_controller
+        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected)) or parent_runtime_controller
     else:
         selected = role in ("browser", "controller", "uncertain") and bool(
-            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_signals
+            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected
         )
     return ProcessClassification(role, selected, evidence)

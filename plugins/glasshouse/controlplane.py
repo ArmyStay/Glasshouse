@@ -10,13 +10,13 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.renderers import format_hints
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
-from volatility3.plugins.windows import cmdline, netscan, pslist
+from volatility3.plugins.windows import cmdline, netscan, pslist, psscan, vadinfo
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
 from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
-from volatility3.plugins.glasshouse.parsers.attribution import classify_process
+from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
 
 def aggregate_hits(hits, all_hits=False):
@@ -55,6 +55,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.ListRequirement(name="pid", description="Limit to these process IDs", element_type=int, optional=True),
             requirements.ChoiceRequirement(name="scope", description="Processes to scan", choices=["auto", "browsers", "controllers", "all"], default="auto", optional=True),
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
+            requirements.BooleanRequirement(name="dead-processes", description="Include terminated-but-unreclaimed processes found by pool scan (psscan)", default=True, optional=True),
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
             requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
@@ -67,20 +68,46 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         ]
 
     def _candidates(self):
-        kernel = self.context.modules[self.config["kernel"]]
+        kernel_name = self.config["kernel"]
         pid_filter = pslist.PsList.create_pid_filter(self.config.get("pid", None))
         scope = self.config.get("scope", "auto")
         try:
             processes = list(pslist.PsList.list_processes(
-                context=self.context, kernel_module_name=self.config["kernel"], filter_func=lambda _proc: False
+                context=self.context, kernel_module_name=kernel_name, filter_func=lambda _proc: False
             ))
         except Exception as exc:
             vollog.warning("Glasshouse process enumeration failed (%s)", type(exc).__name__)
             return
 
+        # Short-lived agent scripts have often exited by capture time; pool
+        # scanning (psscan) still finds their EPROCESS objects.
+        rows = []
+        seen_offsets = set()
+        psscan_only_pids = set()
+        for proc in processes:
+            rows.append((proc, True))
+            try:
+                seen_offsets.add(int(proc.vol.offset))
+            except Exception:
+                pass
+        if self.config.get("dead-processes", True):
+            try:
+                for proc in psscan.PsScan.scan_processes(self.context, kernel_name):
+                    try:
+                        offset = int(proc.vol.offset)
+                    except Exception:
+                        continue
+                    if offset in seen_offsets:
+                        continue
+                    seen_offsets.add(offset)
+                    rows.append((proc, False))
+            except Exception as exc:
+                vollog.warning("Glasshouse psscan unavailable (%s); terminated processes not enumerated", type(exc).__name__)
+
         process_rows = []
         by_pid = {}
-        for proc in processes:
+        children = {}
+        for proc, alive in rows:
             try:
                 pid = int(proc.UniqueProcessId)
             except Exception as exc:
@@ -92,7 +119,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 name = "unknown.exe"
                 vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
             try:
-                command = cmdline.CmdLine.get_cmdline(self.context, kernel.symbol_table_name, proc) or ""
+                command = cmdline.CmdLine.get_cmdline(self.context, kernel_name, proc) or ""
             except Exception as exc:
                 command = ""
                 vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
@@ -100,18 +127,26 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 parent_pid = int(proc.InheritedFromUniqueProcessId)
             except Exception:
                 parent_pid = None
+            if not alive:
+                psscan_only_pids.add(pid)
             row = (proc, pid, name, command, parent_pid)
             process_rows.append(row)
-            by_pid[pid] = row
+            by_pid.setdefault(pid, row)
+            if parent_pid is not None:
+                children.setdefault(parent_pid, []).append((name, command))
 
         for proc, pid, name, command, parent_pid in process_rows:
             if pid_filter(proc):
                 continue
             parent = by_pid.get(parent_pid)
             parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
-            classification = classify_process(name, command, scope, parent_name, parent_command)
+            child_signals = derive_child_signals(children.get(pid, []))
+            classification = classify_process(name, command, scope, parent_name, parent_command, child_signals=child_signals)
             if classification.selected:
-                yield proc, pid, name, command, classification.role, classification.evidence
+                evidence = list(classification.evidence)
+                if pid in psscan_only_pids:
+                    evidence.append("not_in_active_process_list")
+                yield proc, pid, name, command, classification.role, evidence
 
     def _network_actions(self, browser_pids, process_info):
         """Correlate netscan sockets with browser remote-debugging activity.
@@ -228,25 +263,51 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             )))
         return actions
 
+    @staticmethod
+    def _annotate_hit(hit):
+        """Score recovered hits on provenance, not only on 'method is known'.
+
+        A message carved from a file-backed region (page cache, hostile page
+        content ingested by an agent) is weaker evidence than one from a
+        private heap, and an RWX region is itself suspicious (malfind-style).
+        """
+        region = hit.region
+        action = hit.action
+        if region is None:
+            return
+        if region.path:
+            action.add_flag("file_backed_evidence")
+            action.confidence = round(action.confidence * 0.6, 2)
+        protection = (region.protection or "").upper()
+        if "EXECUTE" in protection and "WRITE" in protection:
+            action.add_flag("rwx_region", Risk.MEDIUM)
+
     def _scan_process(self, proc, pid, process_name):
         try:
             layer_name = proc.add_process_layer()
             layer = self.context.layers[layer_name]
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unscanned_bytes=unknown",
+            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unreadable_bytes=unknown",
                            pid, type(exc).__name__)
             return [], {}
         try:
             vad_root = proc.get_vad_root()
             vad_iter = iter(vad_root.traverse())
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unscanned_bytes=unknown",
+            vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unreadable_bytes=unknown",
                            pid, type(exc).__name__)
             return [], {}
+        kernel = self.context.modules[self.config["kernel"]]
+        try:
+            protect_values = vadinfo.VadInfo.protect_values(self.context, layer_name, kernel.symbol_table_name)
+            winnt_protections = vadinfo.winnt_protections
+        except Exception:
+            protect_values, winnt_protections = None, None
         regions = []
         vad_errors = 0
         vad_error_bytes = 0
         vad_error_unknown_sizes = 0
+        unmapped_bytes = 0
         while True:
             try:
                 vad = next(vad_iter)
@@ -262,7 +323,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     path = str(vad.get_file_name())
                 except Exception:
                     path = ""
-                regions.append(Region(start, size, private, path))
+                protection = ""
+                if protect_values is not None:
+                    try:
+                        protection = str(vad.get_protection(protect_values, winnt_protections))
+                    except Exception:
+                        protection = ""
             except Exception:
                 vad_errors += 1
                 try:
@@ -273,6 +339,29 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         vad_error_unknown_sizes += 1
                 except Exception:
                     vad_error_unknown_sizes += 1
+                continue
+            # Scan only mapped ranges: layer.read(..., pad=True) would
+            # zero-fill unmapped and paged-out pages and count them as
+            # scanned (huge reserved VADs could waste gigabytes on padding).
+            # Unreadable pages are reported as unreadable, never as absent:
+            # they may live in the pagefile or compressed store.
+            segments = None
+            try:
+                segments = [(int(sub_offset), int(sub_length))
+                            for sub_offset, sub_length, _mapped, _mapped_length, _layer
+                            in layer.mapping(start, size, ignore_errors=True)]
+            except Exception:
+                segments = None
+            if segments is None:
+                segments = [(start, size)]
+            covered = 0
+            for seg_start, seg_length in segments:
+                if seg_length <= 0:
+                    continue
+                regions.append(Region(seg_start, seg_length, private, path, protection))
+                covered += seg_length
+            if covered < size:
+                unmapped_bytes += size - covered
         if vad_errors:
             vollog.warning(
                 "Glasshouse PID %d skipped VADs for unreadable metadata: count=%d known_bytes=%d unknown_size_count=%d",
@@ -280,12 +369,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             )
         max_region = max(1, int(self.config.get("max-region-mb", 512))) * 1024 * 1024
         max_scan = max(0, int(self.config.get("max-scan-mb", 2048))) * 1024 * 1024
-        scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=True), regions,
+        scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=False), regions,
                                 parsers=(cdp, playwright), max_region=max_region, max_scan=max_scan,
                                 include_shared=self.config.get("include-shared", False),
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
+        stats["bytes_unmapped"] = unmapped_bytes
+        if unmapped_bytes:
+            vollog.warning(
+                "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
+                pid, process_name, unmapped_bytes,
+            )
         if any(stats[key] for key in ("regions_over_max_region", "regions_skipped_invalid", "bytes_skipped_shared", "bytes_skipped_over_budget", "bytes_read_errors", "bytes_empty_reads", "finder_errors", "parser_errors")):
             vollog.warning(
                 "Glasshouse PID %d (%s) scan bytes: scanned=%d skipped_shared_bytes=%d skipped_budget_bytes=%d skipped_invalid_regions=%d invalid_region_bytes=%d read_error_bytes=%d empty_read_bytes=%d finder_errors=%d parser_errors=%d (large_vads=%d)",
@@ -312,12 +407,24 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     for parser_name, value in scan_stats.get(key, {}).items():
                         stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
                 parser_exceptions += scan_stats.get("parser_errors", 0)
+                # Evidence for the rules keeps every recovered offset: the
+                # default aggregation hides duplicate offsets and a real
+                # co-location can disappear with them.
+                for hit in hits:
+                    self._annotate_hit(hit)
+                    evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                offsets_by_key = {}
+                for hit in hits:
+                    offsets_by_key.setdefault(hit.action.key(), []).append(hit.offset)
                 for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
                     action = hit.action
-                    evidence_records.append(EvidenceRecord(pid, name, hit.offset, action))
+                    region = hit.region
                     record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
                               "action": action.kind.value, "method": action.method, "target": action.target, "detail": action.detail,
                               "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
+                              "offsets": offsets_by_key.get(action.key(), [hit.offset]),
+                              "region": ({"start": region.start, "size": region.size, "private": region.private,
+                                          "path": region.path, "protection": region.protection} if region is not None else None),
                               "session": action.session, "message_id": action.message_id, "source": action.source, "confidence": action.confidence}
                     all_records.append(record)
             if self.config.get("stats", False):
