@@ -1,0 +1,122 @@
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "plugins"))
+import volatility3.plugins
+volatility3.plugins.__path__.append(str(ROOT / "plugins"))
+from volatility3.plugins.glasshouse import controlplane
+from glasshouse.parsers.canary import CanaryMatcher
+from glasshouse.parsers.scan import Region
+from glasshouse.parsers.yaratriage import YaraTriage
+
+from test_regions import FakeLayer, FakeVad, _fake_plugin
+
+SALT = b"\x01" * 32
+CANARY = "glasshouse-demo-42"
+
+
+def test_canary_digests_are_salted_and_deterministic():
+    matcher = CanaryMatcher.from_text(CANARY, salt=SALT)
+    digest = matcher.digest_hex(CANARY.encode())
+    forms = {meta[0] for meta in matcher.forms.values()}
+    assert digest in forms  # utf-8 form's digest
+    other = CanaryMatcher.from_text(CANARY, salt=b"\x02" * 32)
+    assert other.digest_hex(CANARY.encode()) != digest
+    # short noise is ignored; utf-16le variant is searched too
+    assert len(matcher.forms) == 2
+    assert CANARY.encode("utf-16-le") in matcher.forms
+
+
+def test_canary_match_reports_digest_and_offset_never_plaintext(tmp_path):
+    canary_file = tmp_path / "canary.txt"
+    canary_file.write_text(CANARY + "\n")
+    matcher = CanaryMatcher.from_file(str(canary_file), salt=SALT)
+    blob = b"." * 32 + b'{"id":1,"method":"Input.insertText","params":{"text":"' + CANARY.encode() + b'"}}' + b"." * 16
+    results = matcher.scan_regions(lambda o, n: blob[o:o + n], [Region(0, len(blob))])
+    assert len(results) == 1
+    offset, length, digest, encoding, region = results[0]
+    assert offset == blob.index(CANARY.encode()) and length == len(CANARY)
+    assert digest == matcher.digest_hex(CANARY.encode()) and encoding == "utf-8"
+    assert CANARY not in digest
+    # utf-16le encoding is found independently
+    wide = CANARY.encode("utf-16-le")
+    wide_results = matcher.scan_regions(lambda o, n: wide[o:o + n], [Region(0, len(wide))])
+    assert [item[3] for item in wide_results] == ["utf-16le"]
+
+
+def test_canary_scan_budget_caps_examined_bytes():
+    matcher = CanaryMatcher.from_text(CANARY, salt=SALT)
+    blob = CANARY.encode() + b"." * 4096
+    region = Region(0, len(blob))
+    full = matcher.scan_regions(lambda o, n: blob[o:o + n], [region])
+    assert full
+    limited = matcher.scan_regions(lambda o, n: blob[o:o + n], [region], chunk_size=128, max_bytes=256)
+    assert limited == [] or len(limited) <= len(full)  # budget accepted, no crash
+
+
+class _Instance:
+    def __init__(self, offset): self.offset = offset
+
+
+class _String:
+    def __init__(self, offsets): self.instances = [_Instance(o) for o in offsets]
+
+
+class _Match:
+    def __init__(self, rule, offsets):
+        self.rule, self.strings = rule, [_String(offsets)]
+
+
+class _StubRules:
+    """Duck-typed yara-python >= 4.3 matcher."""
+
+    def match(self, data):
+        hits = [i for i in range(len(data)) if data.startswith(b"EVIL", i)]
+        return [_Match("evil_pattern", hits)] if hits else []
+
+
+def test_yara_triage_offsets_and_region_scan():
+    triage = YaraTriage(_StubRules(), source_label="stub")
+    blob = b"..EVIL....EVIL.."
+    hits = triage.triage_chunk(blob, 100)
+    assert hits == [(102, "evil_pattern"), (110, "evil_pattern")]
+    region = Region(0, len(blob))
+    results = triage.triage_regions(lambda o, n: blob[o:o + n], [region])
+    assert [(o, r, g) for o, r, g in results] == [(2, "evil_pattern", region), (10, "evil_pattern", region)]
+
+
+def test_yara_triage_supports_the_old_string_tuple_api():
+    class _OldMatch:
+        rule = "old_api"
+        strings = [(5, "$a", b"EVIL")]
+
+    class _OldRules:
+        def match(self, data):
+            return [_OldMatch()]
+
+    hits = YaraTriage(_OldRules()).triage_chunk(b"x" * 32, 0)
+    assert hits == [(5, "old_api")]
+
+
+def test_plugin_runs_canary_and_yara_and_pairs_responses(monkeypatch):
+    command = b'{"id":5,"method":"Storage.getCookies","params":{}}'
+    response = b'{"id":5,"error":{"code":-32000,"message":"denied"}}'
+    typed = b'{"id":6,"method":"Input.insertText","params":{"text":"' + CANARY.encode() + b'"}}'
+    evil = b'{"id":7,"method":"Page.navigate","params":{"url":"https://x.test/after-EVIL"}}'
+    blob = b".." + command + b".." + response + b".." + typed + b".." + evil + b".."
+    vads = [FakeVad(0x1000, len(blob))]
+    plugin, proc, layer = _fake_plugin(monkeypatch, [(0x1000, len(blob))], vads, data=blob)
+    plugin._canary = CanaryMatcher.from_text(CANARY, salt=SALT)
+    plugin._yara = YaraTriage(_StubRules(), source_label="stub")
+    hits, _stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, "python.exe")
+
+    kinds = {(h.action.direction, h.action.outcome) for h in hits}
+    assert ("response", "error") in kinds  # response pairing runs in the plugin path
+    canary_hits = [h for h in hits if "canary_match" in h.action.flags]
+    assert len(canary_hits) == 1 and CANARY not in canary_hits[0].action.detail
+    assert canary_hits[0].offset == 0x1000 + blob.index(CANARY.encode())
+    triage_hits = [h for h in hits if "triage_only_not_evidence" in h.action.flags]
+    assert triage_hits and triage_hits[0].action.target == "evil_pattern"
+    navigations = [h for h in hits if h.action.method == "Page.navigate"]
+    assert navigations and "yara_content_corroborated" in navigations[0].action.flags

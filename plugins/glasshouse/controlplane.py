@@ -14,9 +14,11 @@ from volatility3.plugins.windows import cmdline, netscan, pslist, psscan, vadinf
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
-from volatility3.plugins.glasshouse.parsers.scan import MemoryScanner, Region
+from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
+from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
+from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
 from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
@@ -67,6 +69,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path", optional=True),
+            requirements.StringRequirement(name="canary-file", description="File with canary content to locate via salted hashes (verification; plaintext never reported)", optional=True),
+            requirements.StringRequirement(name="canary-salt", description="Hex salt for canary digests (default: random per run, printed for verification)", optional=True),
+            requirements.StringRequirement(name="yara-file", description="YARA rules for content triage only (triage signal, never protocol evidence)", optional=True),
         ]
 
     def _candidates(self):
@@ -372,12 +377,50 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         max_region = max(1, int(self.config.get("max-region-mb", 512))) * 1024 * 1024
         max_scan = max(0, int(self.config.get("max-scan-mb", 2048))) * 1024 * 1024
         scanner = MemoryScanner(lambda off, length: layer.read(off, length, pad=False), regions,
-                                parsers=(cdp, playwright), max_region=max_region, max_scan=max_scan,
+                                max_region=max_region, max_scan=max_scan,
                                 include_shared=self.config.get("include-shared", False),
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
         stats["bytes_unmapped"] = unmapped_bytes
+        read_bytes = lambda off, length: layer.read(off, length, pad=False)
+        canary = getattr(self, "_canary", None)
+        if canary is not None:
+            try:
+                matches = canary.scan_regions(read_bytes, regions, max_bytes=max_scan)
+            except Exception as exc:
+                vollog.warning("Glasshouse PID %d canary scan failed (%s)", pid, type(exc).__name__)
+                matches = []
+            for offset, length, digest, encoding, region in matches:
+                hits.append(Hit(offset, Action(
+                    "canary", "match", "canary.match", Kind.OTHER,
+                    target=f"form_len={length}",
+                    detail=f"salted_sha256={digest}; encoding={encoding}",
+                    risk=Risk.LOW, flags=["canary_match"], confidence=1.0,
+                ), region))
+            if matches:
+                vollog.info("Glasshouse PID %d (%s) canary matches: %d (digests only; salt for verification is logged once per run)",
+                            pid, process_name, len(matches))
+        triage = getattr(self, "_yara", None)
+        if triage is not None:
+            try:
+                triage_hits = triage.triage_regions(read_bytes, regions, max_bytes=max_scan)
+            except Exception as exc:
+                vollog.warning("Glasshouse PID %d yara triage failed (%s)", pid, type(exc).__name__)
+                triage_hits = []
+            triage_regions = {region.start for _offset, _rule, region in triage_hits}
+            for offset, rule, region in triage_hits:
+                hits.append(Hit(offset, Action(
+                    "yara", "triage", "yara.content_triage", Kind.OTHER,
+                    target=rule,
+                    detail="content triage only; not protocol evidence",
+                    risk=Risk.INFO, flags=["yara_triage", "triage_only_not_evidence"], confidence=0.5,
+                ), region))
+            for hit in hits:
+                if hit.region is not None and hit.region.start in triage_regions and hit.action.framework != "yara":
+                    hit.action.add_flag("yara_content_corroborated")
+            if triage_hits:
+                vollog.info("Glasshouse PID %d (%s) yara content-triage hits: %d (triage only)", pid, process_name, len(triage_hits))
         if unmapped_bytes:
             vollog.warning(
                 "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
@@ -399,6 +442,29 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             all_records = []
             evidence_records = []
             collected = []
+            canary = None
+            canary_path = self.config.get("canary-file")
+            if canary_path:
+                try:
+                    salt_hex = self.config.get("canary-salt") or ""
+                    salt = bytes.fromhex(salt_hex) if salt_hex else None
+                    canary = CanaryMatcher.from_file(canary_path, salt=salt)
+                    # The salt is not secret: it lets anyone holding the
+                    # canary file re-derive the digests and verify a report.
+                    vollog.info("Glasshouse canary verification: forms=%d salt_hex=%s (plaintext never reported)",
+                                len(canary.forms), canary.salt_hex)
+                except (OSError, ValueError) as exc:
+                    vollog.error("Glasshouse could not load canary file (%s); canary matching skipped", type(exc).__name__)
+            self._canary = canary
+            yara_path = self.config.get("yara-file")
+            if yara_path:
+                try:
+                    self._yara = YaraTriage.from_file(yara_path)
+                except (OSError, RuntimeError) as exc:
+                    vollog.error("Glasshouse could not load yara rules (%s); content triage skipped", type(exc).__name__)
+                    self._yara = None
+            else:
+                self._yara = None
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
@@ -474,6 +540,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if jsonl_path:
                 try:
                     with open(jsonl_path, "w", encoding="utf-8") as output:
+                        if canary is not None:
+                            output.write(json.dumps({"source": "canary-verification", "salt_hex": canary.salt_hex,
+                                                     "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}) + "\n")
                         for record in all_records: output.write(json.dumps(record, ensure_ascii=False) + "\n")
                 except OSError as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)
