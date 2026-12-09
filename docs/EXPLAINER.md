@@ -90,6 +90,8 @@ we test for it.
 **d. It never leaks secrets in its own output.** Everything the tool prints
 is safe to show a class or put in a report.
 
+**A use case: checking your own detectors.** Red-teamers and "purple" teams already practice attacks where an AI-style agent drives a real browser. Glasshouse can act as the referee: after a practice attack, it looks at the memory image and reports what the attack actually left behind — then you compare that with what your security tools noticed. If your tools only look for the browser's debug flag, they will miss the newest Chrome, which ignores that flag on normal profiles — but the shared pipe between the driver and the browser is still sitting in memory, and Glasshouse finds it. (A plan for a scripted version of this "test mode" — practice scenarios plus a coverage scorecard — is written up in `docs/REDTEAM_TEST_MODE_PLAN.md`. It is a plan, not yet built.)
+
 ## 6. What is already done
 
 - The tool is **written and tested**: 107 automated checks run in a few

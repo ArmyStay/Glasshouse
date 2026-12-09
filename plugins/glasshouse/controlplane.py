@@ -284,8 +284,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         expected_ports = set()
         dynamic_port_pids = set()
         for pid, (_name, command) in browser_pids.items():
+            # Chromium declares --remote-debugging-port[=N]; Firefox's RDP
+            # uses -start-debugger-server [port]; Playwright's Juggler variant
+            # uses -juggler=PORT.  All three leave a listener worth matching.
             declared = [int(value) for value in re.findall(
-                r"(?:^|\s)--remote-debugging-port(?:=|\s+)(\d+)", (command or "").lower()
+                r"(?:^|\s)(?:--remote-debugging-port|-start-debugger-server|-juggler)(?:=|\s+)(\d+)",
+                (command or "").lower()
             )]
             expected_ports.update(port for port in declared if port > 0)
             if 0 in declared:
@@ -379,7 +383,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             display_address = str(address) if address is not None else "unknown"
             if matched:
                 detail = ("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
-                          else "listener matches browser remote-debugging-port")
+                          else "listener matches a declared browser debugging port")
                 flags = ["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else [])
                 confidence = .55 if pid in dynamic_port_pids else .7
             else:
@@ -597,7 +601,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             cmd_image = image_from_command(command)
             if name in BROWSER_NAMES or cmd_image in BROWSER_NAMES:
                 browser_like.add(pid)
-            if "--remote-debugging-pipe" in (command or "").lower():
+            cmd = (command or "").lower()
+            if ("--remote-debugging-pipe" in cmd or "-juggler-pipe" in cmd
+                    or "--inspector-pipe" in cmd):
                 pipe_pids.add(pid)
             holds[pid] = self._read_handles(proc, pid)
         matches = match_transports(holds, browser_like, names, pipe_pids)

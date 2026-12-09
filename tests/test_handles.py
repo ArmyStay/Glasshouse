@@ -204,3 +204,14 @@ def test_transport_walk_rows_skip_unrelated_processes():
     # browser, its parent, and a runtime-shaped process are worth walking;
     # an unrelated service is not (a real dump has hundreds of those).
     assert picked == {10, 7, 5}
+
+
+def test_juggler_pipes_hint_as_debug_transport():
+    # Playwright's Firefox transport (-juggler-pipe) shares a juggler-named
+    # pipe with the driver; the name hint plus the pipe flag makes it strong.
+    driver = HandleRef(4412, 0x1C, 0xFFFF1000, "File", r"\Device\NamedPipe\juggler-4412")
+    browser = HandleRef(6104, 0x2B4, 0xFFFF1000, "File", r"\Device\NamedPipe\juggler-4412")
+    matches = match_transports({4412: [driver], 6104: [browser]}, browser_pids={6104},
+                               process_names={4412: "python.exe", 6104: "firefox.exe"},
+                               debug_pipe_pids={6104})
+    assert matches and "shared_debug_transport_handle" in matches[0].flags

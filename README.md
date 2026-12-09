@@ -31,6 +31,10 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
 - Emits a readable table or Timesketch-compatible JSONL.
 
+## Use case: red/purple detection-coverage validation
+
+Red teams are building adversary-emulation tiers around `browser-use`-style agents and measuring which defenses catch them. Glasshouse gives the blue side a forensic answer: after an emulated session, the memory image shows what the control plane actually left behind — kernel-side evidence (shared handles, listener ports) and user-side protocol messages. That matters most in evasive configurations: Chrome 136+ ignores the `--remote-debugging-port` flag on default profiles (see [FALSE_POSITIVE_NOTES](docs/FALSE_POSITIVE_NOTES.md)), so a flag-only detector goes quiet while automation is live — while the handle walk still finds the pipe the driver and the browser share. That makes Glasshouse a detection-coverage validation tool, not just incident response. A plan for a scripted red-team test mode (scenario tiers + coverage scoring — plan only, not yet implemented) is in [REDTEAM_TEST_MODE_PLAN](docs/REDTEAM_TEST_MODE_PLAN.md).
+
 ## Quickstart
 
 ```bash
@@ -53,13 +57,13 @@ python -m pytest -q    # 127 tests, seconds, no image needed
 
 **Implemented but unvalidated on real RAM:** VAD walk, private/shared filtering, netscan correlation.
 
-**Not covered:** Firefox/Gecko automation, socket-handle→port mapping, recovering overwritten or paged-out bytes (reported unreadable, never "absent"), proving which human acted.
+**Not covered:** Firefox/Gecko/WebKit protocol *carving* — those sessions are identified (`-juggler-pipe`, `-marionette`, `-start-debugger-server` flags, their listeners, and handle-name hints) but their messages are not parsed; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
 
 The tool finds evidence, not verdicts. A recovered message proves an attempt; the recovered response says how it ended.
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md)
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only)
 
 ## Safety
 

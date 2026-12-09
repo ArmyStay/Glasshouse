@@ -46,7 +46,8 @@ class HandleRef:
 
 
 #: Name hints for agent/attacker debug-pipe transports (whole segments).
-DEBUG_PIPE_HINTS = ("devtools", "playwright", "chromedevtools", "cdp", "debugpipe", "debug.pipe", "chrome.debug")
+DEBUG_PIPE_HINTS = ("devtools", "playwright", "chromedevtools", "cdp", "debugpipe", "debug.pipe", "chrome.debug",
+                    "juggler", "marionette", "geckodriver")
 
 #: Browser-internal IPC pipe segments: shared by every Chrome family, never a
 #: controller transport.

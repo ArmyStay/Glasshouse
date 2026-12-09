@@ -14,10 +14,14 @@ Naming expected failures in advance stops a bad run from reading as a broken
 tool. The first run is **expected** to show some of the following; each is a
 known limitation, not a regression:
 
-- **Firefox selected with no parser:** `firefox.exe` is classified as a
-  browser (`browser_unparsed:firefox`) and scanned, but the CDP/Playwright
-  parsers target Chromium-family protocols — Firefox rows will be empty or
-  effect-only.
+- **Firefox is identified, not parsed:** `firefox.exe` is classified as a
+  browser (`browser_unparsed:firefox`) and its automation *sessions* are
+  identified — `-juggler-pipe`/`-juggler=PORT` (Playwright's Firefox build),
+  `-marionette` (geckodriver), `-start-debugger-server [port]` (RDP), their
+  listeners, and Juggler/Marionette pipe-name hints. Its protocol *messages*
+  are not carved: Firefox rows will be transport-level, controller-side, or
+  effect-only. (The Playwright/MCP records recovered from the controller
+  heap are browser-agnostic and cover Firefox-driven sessions too.)
 - **Pipe transport invisible to netscan:** `--remote-debugging-pipe`
   sessions use a handle, not a TCP socket. `netscan` correlation reports
   nothing for them by design; the handle walk (`source: handles`) is the
