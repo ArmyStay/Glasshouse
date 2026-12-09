@@ -55,7 +55,7 @@ if ($CanaryFile) {
         # could still be brute-forced offline from salt + digests.
         $entropy = [Guid]::NewGuid().ToString("N") + [Guid]::NewGuid().ToString("N")
         Set-Content -Path $canaryPath -Value $entropy -Encoding ascii -NoNewline
-        Write-Host "Generated a high-entropy canary (64 hex chars) at $canaryPath. Keep it private."
+        Write-Host "Generated a high-entropy canary (64 hex chars) at the -CanaryFile path you supplied. Keep it private."
     }
 }
 $canaryProcess = $null
@@ -190,7 +190,7 @@ try {
     $summary.Add("- VM: $VmName")
     $summary.Add("- Controller: unlabelled python.exe agent (no planted markers or debugging flags on its command line)")
     $summary.Add("- Canary marker (entered into the page only; never on a command line): $markerText")
-    if ($canaryPath) { $summary.Add("- Canary verification file: $canaryPath (high-entropy; `canary.match` rows carry salted digests only)") }
+    if ($canaryPath) { $summary.Add("- Canary verification: enabled (high-entropy file; `canary.match` rows carry salted digests only; the canary file path is deliberately not recorded in shareable output)") }
     $summary.Add("- Core: mem.elf")
     $summary.Add("- JSONL records: $($records.Count)")
     $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")

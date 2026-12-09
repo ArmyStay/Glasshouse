@@ -1,62 +1,74 @@
+<div align="center">
+
 # Glasshouse
 
-Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP), Playwright, and MCP tool-call records into a shared action timeline. **Read [the write-up](docs/WRITEUP.md) for the story, the before-and-after, and the ten-minute quickstart. New to the project or explaining it to someone? Start with [the plain-language explainer](docs/EXPLAINER.md).**
+**Browser control-plane forensics for Volatility 3.** Recover who drove the browser, what it did, and what it read — from Windows RAM, after the logs have gone quiet.
 
-> **Prototype status:** protocol parsers and a synthetic-memory scanner are implemented. The adapter has been checked for discovery and CLI option registration against Volatility 3 (volatility3 2.28.2), but has not been run against a Windows memory image. Its optional `netscan` correlation is best-effort and depends on image/symbol support. A supplied report describes Linux process-memory experiments, but the raw dumps were not included and have not been independently rerun here; this is not Windows image validation. See [the validation notes](docs/VALIDATION_REAL_MEMORY.md) and [gap analysis](docs/GAP_ANALYSIS.md).
+[![Tests](https://github.com/ArmyStay/Glasshouse/actions/workflows/tests.yml/badge.svg)](https://github.com/ArmyStay/Glasshouse/actions/workflows/tests.yml)
+[![Volatility 3](https://img.shields.io/badge/Volatility_3-2.28.2-blue)](https://github.com/volatilityfoundation/volatility3)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Contest](https://img.shields.io/badge/Volatility_Plugin_Contest-14th_annual_2026-orange)](https://volatilityfoundation.org/volatility-plugin-contest/)
 
-## What it looks for
+Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfoundation.org/volatility-plugin-contest/) — deadline 31 December 2026.
 
-- Browser-driving clients and browser processes, with a default bias toward private process memory.
-- CDP commands/events and Playwright API records that survive in process heaps, including UTF-16LE (.NET/Java/PowerShell) heaps, unicode-escaped keys, and messages smuggled inside `Target.sendMessageToTarget` payloads.
-- MCP tool-call records (`tools/call`) recovered from agent memory — which click was the agent's — correlated with the Playwright/CDP actions that executed them.
-- Kernel handle-table evidence: shared pipe objects and debug-pipe handles (`windows.handles` work) resolve the debug transport itself — "PID 4412 holds handle 0x1c to the browser's debug pipe" — complementing netscan's port-level view.
-- Navigation, input, script evaluation, cookie/storage access, page reads, screenshots, interception, permissions, and related actions. Recovered responses are paired with their commands by (session, id), so a denied command is reported as an attempt, not a success.
-- Cautious sequence/co-occurrence rules for sensitive access followed by cross-site activity, with state kept per process and session. Timestamp- or message-id-based findings claim only that ordering; offset-only findings explicitly do not claim chronology. See [the rule's limits](docs/SEQUENCE_RULES.md).
+</div>
 
-Secret redaction is enabled by default. All typed input (CDP or Playwright) is represented as a redacted marker and length, whatever the target field is called; known credential-shaped strings (including Stripe, Google OAuth and Basic-auth formats), sensitive key/value pairs in JSON/JS-object form, sensitive URL query and fragment values, and local directory paths are masked. Control characters (ESC/OSC sequences) recovered from memory are neutralised before output. Disabling redaction with `--no-redact` is dangerous and intended only for isolated, authorized lab analysis; it can expose credentials and private data in reports. For lab verification without leaking canary plaintext, `--canary-file` (a lab-validation helper, not part of the evidence pipeline) locates planted canary content by salted hashes — reports carry digests and offsets only, and the canary must be high-entropy because the salt is published with the report (`lab/spike.ps1 -CanaryFile` generates one). `--yara-file` adds content triage that is explicitly labelled as triage signal, never protocol evidence. Forensic output remains incomplete by nature: a memory scan can miss overwritten, compressed, fragmented, or non-JSON records (pages that cannot be read are reported as *unreadable*, not absent), and recovery does not by itself prove which human or agent initiated an action.
+> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 127 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
 
-## Repository layout
+## The problem
 
-```text
-plugins/glasshouse/controlplane.py  Volatility 3 plugin
-plugins/glasshouse/parsers/         Framework-neutral parsers and scanner
-tools/gen_cdp_protocol.py           Regenerates the CDP method table from the official protocol definition
-tests/                              Synthetic parser/scanner tests
-docs/WRITEUP.md                     Contest write-up: story, before/after, negative control, limits
+An agent logs in, reads a cookie, and leaves. Its log says three boring things. The next morning the cookie has been replayed from a domain that was never in the task — and nothing on disk shows when or by whom, because the driver was unlabelled and the debug channel was a pipe, not a command line.
+
+`pslist`, `cmdline`, and `netscan` give you a browser, a Python process, and a loopback listener. They cannot tell you **which click was the agent's**. RAM can: the controller and the browser left their conversation in the heaps, whether or not anyone wrote it down.
+
+## What it does
+
+- Carves **CDP** commands/events, **Playwright** call records, and **MCP `tools/call`** records from process heaps — UTF-8 and UTF-16LE, including messages smuggled inside `Target.sendMessageToTarget`.
+- Validates every CDP method against a table generated from the official protocol definition (681 commands / 232 events, drift-tested).
+- **Attributes the controller by evidence**, not by name: shared pipe handles to the browser's debug transport, `--remote-debugging-pipe` children, `netscan` listeners, Playwright `file:line` metadata.
+- **Pairs attempts with outcomes** by `(session, id)` — a denied `Storage.getCookies` is reported as an attempt, not a successful read.
+- Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
+- Emits a readable table or Timesketch-compatible JSONL.
+
+## Quickstart
+
+```bash
+python -m pip install volatility3
+vol -p ./plugins -f ./mem.elf glasshouse.controlplane.ControlPlane --jsonl out.jsonl
 ```
 
-## Development checks
+If the package lives under `volatility3/plugins/windows/`, the name is `windows.glasshouse.ControlPlane`. `--help` lists every option; the ones that matter are `--jsonl`, `--scope`, `--no-redact` (isolated labs only), and `--skip-net`.
 
-From the repository root:
+No image handy:
 
-```powershell
+```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest -q
-python -m compileall plugins
+python -m pytest -q    # 127 tests, seconds, no image needed
 ```
 
-The parser modules have no Volatility dependency and can be exercised independently. No captured memory sample is included yet. CI runs these checks on pushes and pull requests.
+## Coverage
 
-## Volatility usage (once validated)
+**Implemented and tested:** CDP/Playwright/MCP recovery, response pairing, redaction, provenance, handle-based transport matching.
 
-Install Volatility 3, then use the repository's `plugins` directory as an additional plugin path:
+**Implemented but unvalidated on real RAM:** VAD walk, private/shared filtering, netscan correlation.
 
-```powershell
-vol -p .\plugins -f .\mem.elf glasshouse.controlplane.ControlPlane
-```
+**Not covered:** Firefox/Gecko automation, socket-handle→port mapping, recovering overwritten or paged-out bytes (reported unreadable, never "absent"), proving which human acted.
 
-Use `--help` for plugin options. `--max-region-mb` marks large VADs in diagnostics; it no longer drops them. `--max-scan-mb` bounds unique bytes scanned per VAD, and any unscanned remainder is reported by byte count. `--all-hits` retains each instance and offset; the default aggregates duplicate actions. `--stats` logs candidate anchors, finder failures, parser rejections, and hits. The intended 14-column output includes process, role, role evidence, time, protocol, action, target, risk, flags, count, and memory offset. A time is shown only when it is present in a recovered record; otherwise it is unavailable. Memory offsets are not timestamps. Netscan observations have no memory offset. `--jsonl` can write full records to a JSON Lines file.
+The tool finds evidence, not verdicts. A recovered message proves an attempt; the recovered response says how it ended.
 
-## Windows lab workflow
+## Documentation
 
-The Windows run has not yet been performed. To run the first end-to-end spike from a Windows host with a running VM and Guest Additions, follow [the lab prerequisites](lab/README.md), then use one invocation (adjust the VM and shared guest paths):
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md)
 
-```powershell
-.\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/"
-```
+## Safety
 
-This creates `results/run-<timestamp>/` with the memory core, JSONL, summary, and logs. Do not describe Windows recovery as validated until a successful run directory has been reviewed. See [false-positive notes](docs/FALSE_POSITIVE_NOTES.md) and [the Windows lab guide](docs/LAB_WINDOWS.md). The install pin is `volatility3==2.28.2` — the framework is **Volatility 3 (volatility3 2.28.2)**: "Volatility 3" is the product name, "2.28.2" is the PyPI distribution version, and it is not "Volatility 2" or "3.28.2".
+Memory images contain credentials. Redaction is a safety default, not a guarantee — `--no-redact` is for isolated labs and refuses to run without `--confirm-no-redact`. `--yara-file` is content triage only, never protocol evidence. Keep images and reports access-controlled.
 
-## Safety and privacy
+## Contest
 
-Memory images can contain credentials and private data. Keep images and reports access-controlled. Redaction is a safety default, not a guarantee that all sensitive content is removed. Only analyze systems and memory images you are authorized to examine.
+Entry for the 14th Annual Volatility Plugin Contest (2026), judged on creativity, usefulness, effort, completeness, submission date, and clarity. Last year's results and the bar to clear are [here](https://volatilityfoundation.org/volatility-plugin-contest/). Not affiliated with the Volatility Foundation.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

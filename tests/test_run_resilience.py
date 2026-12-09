@@ -139,3 +139,34 @@ def test_transport_walk_rows_include_uncertain_with_evidence():
               controlplane.ControlPlane._transport_walk_rows(rows, by_pid, {}, "auto")}
     assert picked == {5}  # marked uncertain with real evidence; the evidence-free
     # hundreds-of-walks cases (svchost, plain helper) stay out of the walk set
+
+
+def test_canary_outputs_do_not_leak_the_file_path(monkeypatch, tmp_path, caplog):
+    """The canary file path reveals the test setup and must not reach output."""
+    canary_file = tmp_path / "secret-canary.txt"
+    canary_file.write_text("PROTECTEDCANARYPROBE42")
+    jsonl_path = tmp_path / "canary-out.jsonl"
+    plugin = _plugin({"skip-net": True, "jsonl": str(jsonl_path),
+                      "canary-file": str(canary_file)})
+    monkeypatch.setattr(controlplane.ControlPlane, "_candidates", lambda self: iter([]))
+    monkeypatch.setattr(controlplane.ControlPlane, "_scan_process",
+                        lambda self, proc, pid, name: ([], {}))
+    plugin._transport_matches = []
+    plugin._transport_names = {}
+    plugin._incomplete_walks = set()
+    plugin._handle_walk_budget_expired = False
+    captured = {}
+
+    class StubGrid:
+        def __init__(self, columns, generator):
+            captured["generator"] = generator
+
+    monkeypatch.setattr(controlplane.renderers, "TreeGrid", StubGrid)
+    import logging
+    with caplog.at_level(logging.DEBUG):
+        plugin.run()
+        list(captured["generator"])
+    text = jsonl_path.read_text()
+    assert "canary-verification" in text and "salt_hex" in text   # digests + salt ARE published
+    assert str(canary_file) not in text                            # the path is not
+    assert str(canary_file) not in "".join(r.getMessage() for r in caplog.records)

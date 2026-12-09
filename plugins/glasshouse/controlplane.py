@@ -8,7 +8,7 @@ import re
 
 vollog = logging.getLogger(__name__)
 
-from volatility3.framework import interfaces, renderers
+from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.renderers import format_hints
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
@@ -44,6 +44,9 @@ def aggregate_hits(hits, all_hits=False):
 #: Per-process handle-table entries walked before evidence is capped.
 HANDLE_ENTRY_CAP = 8192
 HANDLE_WALK_SECONDS = 10.0
+#: Every YARA-derived row carries this label; a rule match is a content
+#: triage signal and never evidence of an action or of malicious activity.
+YARA_TRIAGE_LABEL = "TRIAGE SIGNAL ONLY — not evidence of malicious activity; not protocol evidence"
 
 
 def timesketch_fields(record):
@@ -155,7 +158,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.ChoiceRequirement(name="scope", description="Processes to scan", choices=["auto", "browsers", "controllers", "all"], default="auto", optional=True),
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
             requirements.BooleanRequirement(name="dead-processes", description="Include terminated-but-unreclaimed processes found by pool scan (psscan)", default=True, optional=True),
-            requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only)", default=False, optional=True),
+            requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only; requires --confirm-no-redact)", default=False, optional=True),
+            requirements.BooleanRequirement(name="confirm-no-redact", description="Confirm --no-redact for an isolated lab; output will contain raw secrets from the image", default=False, optional=True),
             requirements.BooleanRequirement(name="all-calls", description="Include otherwise noisy Playwright calls", default=False, optional=True),
             requirements.BooleanRequirement(name="all-hits", description="Emit each recovered instance with its own offset", default=False, optional=True),
             requirements.BooleanRequirement(name="stats", description="Log scanner candidate/rejection/hit summary", default=False, optional=True),
@@ -273,7 +277,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             table = netscan.NetScan.create_netscan_symbol_table(self.context, kernel_name, self.config_path)
             objects = list(netscan.NetScan.scan(self.context, kernel_name, table))
         except Exception as exc:
-            vollog.warning("Glasshouse netscan unavailable (%s)", type(exc).__name__)
+            vollog.warning("Glasshouse netscan correlation SKIPPED (%s): the netscan symbol table could not be built for this image. Network correlation was NOT attempted — this is NOT evidence that no debug-port activity exists.",
+                           type(exc).__name__)
             return []
 
         expected_ports = set()
@@ -458,8 +463,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         try:
             type_map = win_handles.Handles.get_type_map(self.context, kernel_name)
             cookie = win_handles.Handles.find_cookie(self.context, kernel_name)
+        except (exceptions.SymbolError, exceptions.SymbolSpaceError) as exc:
+            vollog.warning("Glasshouse handle walk SKIPPED (%s): symbol/type-map problem — this affects ALL processes (symbol set or Windows version mismatch), not just PID %d",
+                           type(exc).__name__, pid)
+            return rows
+        except exceptions.InvalidAddressException as exc:
+            vollog.warning("Glasshouse handle walk SKIPPED (%s): kernel structure unreadable — likely an image/symbol version mismatch affecting ALL processes",
+                           type(exc).__name__)
+            return rows
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d handle walk skipped: type map unavailable (%s)", pid, type(exc).__name__)
+            vollog.warning("Glasshouse PID %d handle walk skipped: type map unavailable (%s; process-specific failure)",
+                           pid, type(exc).__name__)
             return rows
         truncated = False
         time_boxed = False
@@ -479,7 +493,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     if obj_type == "File":
                         try:
                             obj_name = str(entry.Body.cast("_FILE_OBJECT").file_name_with_device() or "")
-                        except Exception:
+                        except Exception as exc:
+                            # Not every "File" handle is castable to
+                            # _FILE_OBJECT; log it, because a failed cast here
+                            # can hide a pipe name we care about.
+                            vollog.debug("Glasshouse PID %d handle %#x: File object cast to _FILE_OBJECT failed (%s); name may be missing",
+                                         pid, int(entry.HandleValue), type(exc).__name__)
                             obj_name = ""
                     if not obj_name:
                         try:
@@ -594,10 +613,21 @@ class ControlPlane(interfaces.plugins.PluginInterface):
     def _scan_process(self, proc, pid, process_name):
         try:
             layer_name = proc.add_process_layer()
+        except Exception as exc:
+            vollog.warning("Glasshouse PID %d scan skipped: add_process_layer failed (%s); unreadable_bytes=unknown",
+                           pid, type(exc).__name__)
+            return [], {}
+        if layer_name is None:
+            # add_process_layer returns None (not an exception) for invalid
+            # address ranges — calling layers[None] would crash the scan.
+            vollog.warning("Glasshouse PID %d scan skipped: add_process_layer returned no layer (invalid or unreadable address range); unreadable_bytes=unknown",
+                           pid)
+            return [], {}
+        try:
             layer = self.context.layers[layer_name]
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: process layer unavailable (%s); unreadable_bytes=unknown",
-                           pid, type(exc).__name__)
+            vollog.warning("Glasshouse PID %d scan skipped: process layer %r unavailable (%s); unreadable_bytes=unknown",
+                           pid, layer_name, type(exc).__name__)
             return [], {}
         try:
             vad_root = proc.get_vad_root()
@@ -715,7 +745,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 hits.append(Hit(offset, Action(
                     "yara", "triage", "yara.content_triage", Kind.OTHER,
                     target=rule,
-                    detail="content triage only; not protocol evidence",
+                    detail=YARA_TRIAGE_LABEL,
                     risk=Risk.INFO, flags=["yara_triage", "triage_only_not_evidence"], confidence=0.5,
                 ), region))
             for hit in hits:
@@ -745,6 +775,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         return hits, stats
 
     def run(self):
+        if self.config.get("no-redact", False) and not self.config.get("confirm-no-redact", False):
+            # A confirmation prompt would hang non-interactive runs, so the
+            # loud confirmation is a second explicit flag: --no-redact alone
+            # refuses to run.  Redaction is the default and the safe path.
+            raise ValueError(
+                "Glasshouse refuses --no-redact without --confirm-no-redact: unredacted output can "
+                "expose passwords, cookies, and personal data recovered from the image. Drop "
+                "--no-redact (redaction is on by default), or pass --confirm-no-redact to confirm "
+                "this is an isolated lab and the output will be treated as sensitive evidence.")
         columns = [(name, kind) for name, kind in (("PID", int), ("Process", str), ("Role", str), ("Role evidence", str), ("Time (ms)", int), ("Framework", str), ("Action", str), ("Method", str), ("Target", str), ("Detail", str), ("Risk", str), ("Flags", str), ("Count", int), ("Offset", format_hints.Hex))]
         def generate():
             # Integer options parse once, up front: a bad value names the
