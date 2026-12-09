@@ -64,21 +64,27 @@ explains everything in plain language.
    sure the machine can reach the symbol server). The lab script accepts a
    cold cache (`-AllowColdSymbols`) but symbol failures must stay visible —
    a symbol failure must never look like "nothing found".
-6. [ ] On the host, from the repository root, run the checks:
+6. [x] On the host, from the repository root, run the checks:
    ```powershell
-   python -m pip install -r requirements-dev.txt
-   python -m pytest -q
-   python -m compileall -q plugins
+   py -m pip install -r requirements-dev.txt
+   py -m pytest -q
+   py -m compileall -q plugins
    ```
    All tests must pass on the exact branch you are about to test.
+   Verified 9 December 2026: all 127 tests passed and plugin compilation
+   passed. This host needed the Hypothesis package installed from PyPI because
+   its configured package index did not provide it.
 7. [ ] Run the preflight script and fix **every** problem it reports (do not
    skip any):
    ```powershell
-   .\lab\check.ps1 -SelfCheck   # proves the adapter loads, no image needed
-   .\lab\check.ps1
+   .\lab\check.ps1 -SelfCheck -Python py   # proves the adapter loads, no image needed
+   .\lab\check.ps1 -Python py -AllowColdSymbols
    ```
-   These PowerShell scripts have never been run on a real Windows host
-   before — expect to fix small issues. Keep the console transcript.
+   Status 9 December 2026: the adapter self-check passed; full preflight is
+   still blocked because `VBoxManage.exe` is not on `PATH`.
+   The scripts have been exercised on this Windows host, but the full lab
+   preflight still needs a working VirtualBox installation. Keep the console
+   transcript.
 8. [ ] Confirm the canary web page is reachable from the VM:
    `http://10.0.2.2:8765/` (the host runs the canary server on port 8765).
    Check the host firewall allows **only** this disposable lab traffic. Never
@@ -88,7 +94,9 @@ explains everything in plain language.
 
 1. [ ] From the repository root on the **host**, run:
    ```powershell
-   .\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/" -CanaryFile ".\results\canary.txt"
+   $pythonScripts = py -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+   $env:PATH = "$pythonScripts;$env:PATH"
+   .\lab\spike.ps1 -Python py -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/" -CanaryFile ".\results\canary.txt"
    ```
    (Adjust the VM name and paths to yours. `-CanaryFile` generates a random
    high-entropy canary file for later verification.)
@@ -199,8 +207,8 @@ Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
    never claim Windows support from tests alone.
 4. [ ] Final checks on the exact commit you submit:
    ```powershell
-   python -m pytest -q
-   python -m compileall -q plugins
+   py -m pytest -q
+   py -m compileall -q plugins
    ```
    Then check `git status` is clean of memory images, credentials, generated
    JSONL, and private logs.

@@ -40,11 +40,18 @@ vol -p ./plugins -f ./mem.elf glasshouse.controlplane.ControlPlane --jsonl out.j
 
 If the package lives under `volatility3/plugins/windows/`, the name is `windows.glasshouse.ControlPlane`. `--help` lists every option; the ones that matter are `--jsonl`, `--scope`, `--no-redact` (isolated labs only), and `--skip-net`.
 
+On Windows, if `vol` is not on `PATH`, call the installed entry point from Python's scripts directory:
+
+```powershell
+$pythonScripts = py -c "import sysconfig; print(sysconfig.get_path('scripts'))"
+& (Join-Path $pythonScripts "vol.exe") -p .\plugins -f .\mem.elf glasshouse.controlplane.ControlPlane --jsonl out.jsonl
+```
+
 No image handy:
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python -m pytest -q    # 127 tests, seconds, no image needed
+py -m pip install -r requirements-dev.txt
+py -m pytest -q    # 127 tests, seconds, no image needed
 ```
 
 ## Coverage

@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$GuestRepoPath,
     [Parameter(Mandatory = $true)][string]$GuestPython,
     [Parameter(Mandatory = $true)][string]$CanaryUrl,
-    [string]$Python = "python",
+    [string]$Python = "py",
     [string]$Volatility = "vol.exe",
     [int]$CanaryPort = 8765,
     [int]$CaptureDelaySeconds = 15,
