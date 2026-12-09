@@ -258,3 +258,16 @@ def test_scanner_rejects_malformed_json_and_honors_region_cap():
     limited = MemoryScanner(lambda o, n: valid[o:o+n], [Region(0, len(valid))], max_scan=1)
     assert list(limited.scan()) == []
     assert limited.stats["bytes_skipped_over_budget"] == len(valid) - 1
+
+
+def test_malformed_message_fields_are_guarded_not_crashed():
+    # Regression: "request":"x" raised AttributeError and "headers":null
+    # raised TypeError; the scanner swallowed both and dropped the message.
+    weird = cdp.parse({"id": 1, "method": "Network.requestWillBeSent",
+                       "params": {"request": "x", "response": 7}})
+    assert weird is not None and weird.target == "" and weird.method == "Network.requestWillBeSent"
+    weird2 = cdp.parse({"id": 2, "method": "Network.responseReceivedExtraInfo",
+                        "params": {"headers": None}})
+    assert weird2 is not None and weird2.detail == "headers="
+    weird3 = cdp.parse({"id": 3, "method": "Network.setExtraHTTPHeaders", "params": {"headers": "x"}})
+    assert weird3 is not None

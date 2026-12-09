@@ -9,7 +9,8 @@ param(
     [int]$CanaryPort = 8765,
     [int]$CaptureDelaySeconds = 15,
     [int]$HoldSeconds = 180,
-    [int]$BrowserDebugPort = 0
+    [int]$BrowserDebugPort = 0,
+    [string]$CanaryFile = ""
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -19,6 +20,18 @@ $RunDir = Join-Path $ResultsRoot $RunName
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $ConsoleLog = Join-Path $RunDir "console.log"
 Start-Transcript -Path $ConsoleLog -Force | Out-Null
+$canaryPath = $null
+if ($CanaryFile) {
+    $canaryPath = $CanaryFile
+    if (-not (Test-Path $canaryPath)) {
+        # High-entropy on purpose: canary digests are published with the
+        # report (salted, plaintext never written), so a guessable phrase
+        # could still be brute-forced offline from salt + digests.
+        $entropy = [Guid]::NewGuid().ToString("N") + [Guid]::NewGuid().ToString("N")
+        Set-Content -Path $canaryPath -Value $entropy -Encoding ascii -NoNewline
+        Write-Host "Generated a high-entropy canary (64 hex chars) at $canaryPath. Keep it private."
+    }
+}
 $canaryProcess = $null
 $agentJob = $null
 $exitCode = 0
@@ -100,7 +113,9 @@ try {
 
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.info") -LogPath (Join-Path $RunDir "windows-info.log")
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.pslist") -LogPath (Join-Path $RunDir "windows-pslist.log")
-    Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "glasshouse.controlplane.ControlPlane", "--jsonl", $jsonlPath, "--stats") -LogPath (Join-Path $RunDir "glasshouse.log")
+    $glasshouseArgs = @("-p", $pluginPath, "-f", $corePath, "glasshouse.controlplane.ControlPlane", "--jsonl", $jsonlPath, "--stats")
+    if ($canaryPath) { $glasshouseArgs += @("--canary-file", $canaryPath) }
+    Invoke-LoggedNative -FilePath $vol -Arguments $glasshouseArgs -LogPath (Join-Path $RunDir "glasshouse.log")
 
     $records = @()
     if (Test-Path $jsonlPath) {
@@ -120,6 +135,7 @@ try {
     $summary.Add("- VM: $VmName")
     $summary.Add("- Controller: unlabelled python.exe agent (no planted markers or debugging flags on its command line)")
     $summary.Add("- Canary marker (entered into the page only; never on a command line): $markerText")
+    if ($canaryPath) { $summary.Add("- Canary verification file: $canaryPath (high-entropy; `canary.match` rows carry salted digests only)") }
     $summary.Add("- Core: mem.elf")
     $summary.Add("- JSONL records: $($records.Count)")
     $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")

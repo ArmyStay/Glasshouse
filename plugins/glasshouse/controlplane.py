@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import logging
+from datetime import datetime, timezone
 import re
 
 vollog = logging.getLogger(__name__)
@@ -18,6 +19,7 @@ from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Regi
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
+from volatility3.plugins.glasshouse.parsers.redact import sanitize_text
 from volatility3.plugins.glasshouse.parsers.transport import HandleRef, TransportMatch, match_transports
 from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, image_from_command
 from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
@@ -40,6 +42,33 @@ def aggregate_hits(hits, all_hits=False):
 
 #: Per-process handle-table entries walked before evidence is capped.
 HANDLE_ENTRY_CAP = 8192
+
+
+def timesketch_fields(record):
+    """Timesketch-importable fields for one JSONL record.
+
+    Adds ``message``, ``datetime`` (ISO-8601, when a wall-clock time was
+    recovered) and ``timestamp_desc`` so the JSONL timeline imports into
+    Timesketch without further formatting.  Records without recovered
+    wall-clock times keep their honest ordering claim in ``timestamp_desc``.
+    """
+    fields = {
+        "message": sanitize_text(
+            f"{record.get('process', '?')} [{record.get('pid', '?')}] "
+            f"{record.get('action', '?')}: {record.get('method', '?')} "
+            f"{record.get('target') or ''} risk={record.get('risk', '?')}"
+        )[:512],
+        "timestamp_desc": ("wall-clock time recovered from the protocol record"
+                           if record.get("time") is not None
+                           else "no wall-clock time recovered; ordering is memory-offset only"),
+    }
+    when = record.get("time")
+    if isinstance(when, (int, float)):
+        try:
+            fields["datetime"] = datetime.fromtimestamp(when / 1000, tz=timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            pass
+    return fields
 
 
 def handle_transport_rows(matches, names):
@@ -96,7 +125,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
-            requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path", optional=True),
+            requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
             requirements.StringRequirement(name="canary-file", description="File with canary content to locate via salted hashes (verification; plaintext never reported)", optional=True),
             requirements.StringRequirement(name="canary-salt", description="Hex salt for canary digests (default: random per run, printed for verification)", optional=True),
             requirements.StringRequirement(name="yara-file", description="YARA rules for content triage only (triage signal, never protocol evidence)", optional=True),
@@ -530,8 +559,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             for hit in hits:
                 if hit.region is not None and hit.region.start in triage_regions and hit.action.framework != "yara":
                     hit.action.add_flag("yara_content_corroborated")
-            if triage_hits:
-                vollog.info("Glasshouse PID %d (%s) yara content-triage hits: %d (triage only)", pid, process_name, len(triage_hits))
+            if triage.errors:
+                vollog.warning("Glasshouse PID %d (%s) yara triage failures: %d (a failed scan is not 'no hits')",
+                               pid, process_name, triage.errors)
+            if triage_hits or triage.errors:
+                vollog.info("Glasshouse PID %d (%s) yara content-triage: hits=%d errors=%d (triage only)",
+                            pid, process_name, len(triage_hits), triage.errors)
+        stats["yara_triage_hits"] = len([h for h in hits if "yara_triage" in h.action.flags])
+        stats["yara_triage_errors"] = getattr(getattr(self, "_yara", None), "errors", 0)
         if unmapped_bytes:
             vollog.warning(
                 "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
@@ -562,8 +597,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     canary = CanaryMatcher.from_file(canary_path, salt=salt)
                     # The salt is not secret: it lets anyone holding the
                     # canary file re-derive the digests and verify a report.
-                    vollog.info("Glasshouse canary verification: forms=%d salt_hex=%s (plaintext never reported)",
+                    # Use a high-entropy canary: for a guessable one the
+                    # published salt+digests allow offline dictionary attacks.
+                    vollog.info("Glasshouse canary verification: forms=%d salt_hex=%s (plaintext never written; canary must be high-entropy)",
                                 len(canary.forms), canary.salt_hex)
+                    if canary.dropped_short or canary.dropped_over_cap:
+                        vollog.warning("Glasshouse canary forms dropped: too_short=%d over_cap=%d (dropped forms match nothing)",
+                                       canary.dropped_short, canary.dropped_over_cap)
                 except (OSError, ValueError) as exc:
                     vollog.error("Glasshouse could not load canary file (%s); canary matching skipped", type(exc).__name__)
             self._canary = canary
@@ -581,12 +621,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
             stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
             parser_exceptions = 0
+            triage_hits_total = 0
+            triage_errors_total = 0
             for proc, pid, name, command, role, role_evidence in candidates:
                 hits, scan_stats = self._scan_process(proc, pid, name)
                 for key in stats_totals:
                     for parser_name, value in scan_stats.get(key, {}).items():
                         stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
                 parser_exceptions += scan_stats.get("parser_errors", 0)
+                triage_hits_total += scan_stats.get("yara_triage_hits", 0)
+                triage_errors_total += scan_stats.get("yara_triage_errors", 0)
                 # Evidence for the rules keeps every recovered offset: the
                 # default aggregation hides duplicate offsets and a real
                 # co-location can disappear with them.
@@ -625,6 +669,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         stats_totals["rejected_candidates"].get(parser_name, 0),
                         stats_totals["hits_by_parser"].get(parser_name, 0), parser_exceptions,
                     )
+                vollog.info("Glasshouse stats yara triage: hits=%d errors=%d (triage only)",
+                            triage_hits_total, triage_errors_total)
             for record in handle_transport_rows(getattr(self, "_transport_matches", []),
                                                 getattr(self, "_transport_names", {})):
                 all_records.append(record)
@@ -657,7 +703,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         if canary is not None:
                             output.write(json.dumps({"source": "canary-verification", "salt_hex": canary.salt_hex,
                                                      "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}) + "\n")
-                        for record in all_records: output.write(json.dumps(record, ensure_ascii=False) + "\n")
+                        for record in all_records:
+                            payload = dict(record)
+                            payload.update(timesketch_fields(record))
+                            output.write(json.dumps(payload, ensure_ascii=False) + "\n")
                 except OSError as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)
                     yield (0, (0, "glasshouse", "error", "jsonl_output_failed", renderers.NotApplicableValue(), "", "jsonl_error", "", "", type(exc).__name__, "info", "output_error", 0, format_hints.Hex(0)))

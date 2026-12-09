@@ -17,6 +17,12 @@ def test_classify_handle_sees_debug_pipes_only():
     assert classify_handle(HandleRef(1, 0x10, 0x1000, "File", r"\Device\NamedPipe\ordinary")) == ""
     assert classify_handle(HandleRef(1, 0x10, 0x1000, "File", r"\Windows\System32\ntdll.dll")) == ""
     assert classify_handle(HandleRef(1, 0x10, 0x1000, "Section", "")) == ""
+    # Hints match whole name segments, not substrings: "cdp" inside
+    # "aBcDpq" is not a debug pipe.
+    assert classify_handle(HandleRef(1, 0x10, 0x1000, "File", r"\Device\NamedPipe\x_aBcDpq")) == ""
+    # Browser-internal IPC is never a debug transport.
+    assert classify_handle(HandleRef(1, 0x10, 0x1000, "File", r"\Device\NamedPipe\mojo.7836.0.2.1")) == ""
+    assert classify_handle(HandleRef(1, 0x10, 0x1000, "File", r"\Device\NamedPipe\crashpad_1234")) == ""
 
 
 def test_shared_file_object_resolves_the_browsers_debug_pipe():
@@ -34,10 +40,15 @@ def test_shared_file_object_resolves_the_browsers_debug_pipe():
     assert "PID 4412 handle 0x1c" in match.detail and "same pipe object 0xffff9c8b0010" in match.detail
     assert "chrome.exe PID 6104 handle 0x2b4" in match.detail
     assert "remote-debugging-pipe" in match.detail
-    # Same evidence without pipe-transport context stays a candidate claim.
-    quiet = match_transports({4412: [holder], 6104: [browser_end]}, browser_pids={6104})
+    # Without transport context an unnamed shared object is suppressed:
+    # inherited stdio handles look exactly like this and are not evidence.
+    assert match_transports({4412: [holder], 6104: [browser_end]}, browser_pids={6104}) == []
+    # A named cross-role pipe without debug shape is a candidate at most.
+    ordinary_a = HandleRef(4412, 0x50, 0xF1, "File", r"\Device\NamedPipe\app.internal")
+    ordinary_b = HandleRef(6104, 0x60, 0xF2, "File", r"\Device\NamedPipe\app.internal")
+    quiet = match_transports({4412: [ordinary_a], 6104: [ordinary_b]}, browser_pids={6104})
     assert quiet and quiet[0].flags == ("shared_pipe_handle",)
-    assert "candidate" in quiet[0].detail
+    assert "candidate" in quiet[0].detail and quiet[0].confidence < 0.8
 
 
 def test_shared_named_pipe_and_one_sided_debug_pipe():
@@ -48,6 +59,29 @@ def test_shared_named_pipe_and_one_sided_debug_pipe():
     assert kinds == ["shared_pipe_name"]  # matched refs are not re-reported one-sided
     lonely = HandleRef(3000, 0x40, 0xC3, "File", r"\Device\NamedPipe\playwright-xyz")
     assert [m.kind for m in match_transports({3000: [lonely]}, browser_pids={6104})] == ["debug_pipe"]
+
+
+def test_clean_chrome_process_sharing_is_not_evidence():
+    # Browser <-> renderer (or any browser<->browser) sharing, mojo or not,
+    # is normal Chrome behavior with no debugging involved.
+    mojo_a = HandleRef(6104, 0x10, 0xA1, "File", r"\Device\NamedPipe\mojo.7836.0.2.1")
+    mojo_b = HandleRef(7000, 0x14, 0xB1, "File", r"\Device\NamedPipe\mojo.7836.0.2.1")
+    crash_a = HandleRef(6104, 0x18, 0xA2, "File", r"\Device\NamedPipe\crashpad_5512")
+    crash_b = HandleRef(7000, 0x1C, 0xB2, "File", r"\Device\NamedPipe\crashpad_5512")
+    unnamed_a = HandleRef(6104, 0x20, 0xA3, "File", "")
+    unnamed_b = HandleRef(7000, 0x24, 0xB3, "File", "")
+    holds = {6104: [mojo_a, crash_a, unnamed_a], 7000: [mojo_b, crash_b, unnamed_b]}
+    assert match_transports(holds, browser_pids={6104, 7000}, debug_pipe_pids={6104}) == []
+    # Mojo/crashpad never match even cross-role.
+    cross = HandleRef(4412, 0x28, 0xB1, "File", r"\Device\NamedPipe\mojo.7836.0.2.1")
+    assert match_transports({6104: [mojo_b], 4412: [cross]}, browser_pids={6104},
+                            debug_pipe_pids={6104}) == []
+
+
+def test_unnamed_stdio_sharing_with_an_unrelated_process_is_not_a_transport():
+    browser_end = HandleRef(6104, 0x2B4, 0xC1, "File", "")
+    unrelated = HandleRef(500, 0x1C, 0xC1, "File", "")
+    assert match_transports({6104: [browser_end], 500: [unrelated]}, browser_pids={6104}) == []
 
 
 def test_shared_dll_objects_and_non_browser_pipes_do_not_match():

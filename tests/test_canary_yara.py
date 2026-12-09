@@ -55,6 +55,41 @@ def test_canary_scan_budget_caps_examined_bytes():
     assert limited == [] or len(limited) <= len(full)  # budget accepted, no crash
 
 
+def test_canary_at_region_tail_is_reported_exactly_once():
+    # Regression: the tail chunk used to shrink the overlap step to 1 byte and
+    # re-read the same bytes, reporting one canary up to 19 times.
+    matcher = CanaryMatcher.from_text(CANARY, salt=SALT)
+    blob = b"." * 50 + CANARY.encode()
+    region = Region(0, len(blob))
+    for chunk_size in (8, 16, 33, 64):
+        results = matcher.scan_regions(lambda o, n: blob[o:o + n], [region], chunk_size=chunk_size)
+        assert len(results) == 1, chunk_size
+        assert results[0][0] == blob.index(CANARY.encode())
+    # straddling a chunk boundary is still found, exactly once
+    straddled = b"." * 20 + CANARY.encode() + b"." * 20
+    region2 = Region(0, len(straddled))
+    results = matcher.scan_regions(lambda o, n: straddled[o:o + n], [region2], chunk_size=32)
+    assert len(results) == 1 and results[0][0] == 20
+
+
+def test_canary_forms_are_capped_and_dropped_forms_warn(caplog):
+    import logging
+    from glasshouse.parsers.canary import MAX_FORMS
+    with caplog.at_level(logging.WARNING, logger="glasshouse.parsers.canary"):
+        matcher = CanaryMatcher.from_text("\n".join(f"pass{i:04d}-secret" for i in range(1000)), salt=SALT)
+    # candidates = whole content + 1000 lines (tokens dedupe with lines);
+    # the first MAX_FORMS of those are kept, each in two encodings.
+    assert len(matcher.forms) == 2 * MAX_FORMS
+    assert matcher.dropped_over_cap == 1001 - MAX_FORMS
+    assert any("capped" in record.message for record in caplog.records)
+    with caplog.at_level(logging.WARNING, logger="glasshouse.parsers.canary"):
+        tiny = CanaryMatcher.from_text("ok\nshort7\n", salt=SALT)
+    assert tiny.dropped_short >= 1
+    assert any("dropped" in record.message for record in caplog.records)
+    # a dropped short form matches nothing
+    assert tiny.scan_chunk(b"xxshort7xx", 0) == []
+
+
 class _Instance:
     def __init__(self, offset): self.offset = offset
 
@@ -84,6 +119,28 @@ def test_yara_triage_offsets_and_region_scan():
     region = Region(0, len(blob))
     results = triage.triage_regions(lambda o, n: blob[o:o + n], [region])
     assert [(o, r, g) for o, r, g in results] == [(2, "evil_pattern", region), (10, "evil_pattern", region)]
+
+
+def test_yara_triage_overlaps_chunks_and_deduplicates():
+    triage = YaraTriage(_StubRules(), source_label="stub")
+    # EVIL straddles the boundary between two 8-byte chunks
+    blob = b"....EVIL....EVIL"
+    region = Region(0, len(blob))
+    results = triage.triage_regions(lambda o, n: blob[o:o + n], [region], chunk_size=8, overlap=4)
+    offsets = [item[0] for item in results]
+    assert offsets == [4, 12]  # both found, neither duplicated despite the overlap
+
+
+def test_yara_triage_counts_errors_instead_of_swallowing_them():
+    class _Broken:
+        def match(self, data, timeout=None):
+            raise RuntimeError("rule timed out")
+
+    triage = YaraTriage(_Broken(), source_label="stub")
+    blob = b"anything at all"
+    region = Region(0, len(blob))
+    assert triage.triage_regions(lambda o, n: blob[o:o + n], [region]) == []
+    assert triage.errors == 1  # a failed scan is not the same as "no hits"
 
 
 def test_yara_triage_supports_the_old_string_tuple_api():
