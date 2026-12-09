@@ -14,6 +14,8 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
+This installs **Volatility 3 (volatility3 2.28.2)** — "Volatility 3" is the framework's product name, "2.28.2" is the published PyPI distribution version (it is not "Volatility 2", and there is no "3.28.2"). Every result note should name this exact version.
+
 If PowerShell blocks activation, either use `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` (only if appropriate for your machine) or invoke `.\.venv\Scripts\python.exe` directly without activation.
 
 Install VirtualBox and create a **disposable** Windows 10/11 VM. Allocate about 6–8 GB RAM and sufficient disk space; keep the host comfortable under its 16 GB RAM limit. Take a clean VM snapshot before the experiment. Install Google Chrome or Microsoft Edge in the guest.

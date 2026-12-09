@@ -80,21 +80,39 @@ def timesketch_fields(record):
     return fields
 
 
-def handle_transport_rows(matches, names):
-    """Build evidence rows from transport matches (pure, testable)."""
+def handle_transport_rows(matches, names, incomplete_pids=(), errors=None, walk_partial=False):
+    """Build evidence rows from transport matches (pure, testable).
+
+    ``incomplete_pids`` are processes whose handle walk was truncated,
+    time-boxed, or skipped by the walk budget; ``walk_partial`` says the
+    overall budget expired mid-walk.  Affected rows get a
+    ``handle_walk_partial`` flag so an incomplete picture never reads as a
+    complete one.  Malformed matches are skipped and counted in ``errors``
+    (a list, when the caller wants ``transport_row_errors``).
+    """
     rows = []
+    incomplete = set(incomplete_pids or ())
     for match in matches:
         try:
             refs = match.refs
             if not refs:
                 # A match without refs is malformed evidence, not a reason to
                 # kill the run over an image that took ten minutes to scan.
+                if errors is not None:
+                    errors.append(match)
                 vollog.warning("Glasshouse skipped transport match with no refs (%s)",
                                getattr(match, "kind", "?"))
                 continue
             anchor = next((ref for ref in refs if ref.pid not in ()), refs[0])
             detail = match.detail
+            flags = list(match.flags)
+            if walk_partial or any(ref.pid in incomplete for ref in refs):
+                if "handle_walk_partial" not in flags:
+                    flags.append("handle_walk_partial")
+                detail = detail + "; handle walk incomplete for at least one involved process"
         except Exception as exc:
+            if errors is not None:
+                errors.append(match)
             vollog.warning("Glasshouse skipped malformed transport match (%s)", type(exc).__name__)
             continue
         rows.append({
@@ -105,9 +123,10 @@ def handle_transport_rows(matches, names):
             "target": "; ".join(f"pid={ref.pid}:handle={ref.handle:#x}:object={ref.object_address:#x}" for ref in refs),
             "detail": detail,
             "risk": "medium" if "shared_debug_transport_handle" in match.flags else "low",
-            "flags": list(match.flags), "count": 1, "offset": None,
+            "flags": flags, "count": 1, "offset": None,
             "session": "", "message_id": None, "source": "handles",
             "outcome": None, "confidence": match.confidence,
+            "corroboration": [],
         })
     return rows
 
@@ -142,6 +161,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="stats", description="Log scanner candidate/rejection/hit summary", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
             requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
+            requirements.IntRequirement(name="handle-walk-timeout", description="Wall-clock budget in seconds for the whole handle-table walk (0 = no budget)", default=20, optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
@@ -395,7 +415,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         content ingested by an agent) is weaker evidence than one from a
         private heap, and an RWX region is itself suspicious (malfind-style).
         An unexpected Hit/Action shape must never kill a scan that already
-        spent ten minutes reading memory: failures degrade to "not annotated".
+        spent ten minutes reading memory: the hit is kept, flagged with
+        ``annotate_error`` where the action can hold flags, and processing
+        continues.
         """
         try:
             region = hit.region
@@ -409,7 +431,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if "EXECUTE" in protection and "WRITE" in protection:
                 action.add_flag("rwx_region", Risk.MEDIUM)
         except Exception as exc:
-            vollog.warning("Glasshouse hit annotation skipped for unexpected Action shape (%s)",
+            try:
+                hit.action.add_flag("annotate_error")
+            except Exception:
+                pass  # a bare-string action cannot hold flags; the hit is still kept
+            vollog.warning("Glasshouse hit annotation skipped for unexpected Action shape (%s); hit kept",
                            type(exc).__name__)
 
     def _read_handles(self, proc, pid, time_budget=HANDLE_WALK_SECONDS):
@@ -473,6 +499,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         if time_boxed:
             vollog.warning("Glasshouse PID %d handle walk time-boxed after %.1fs (%d rows); transport evidence incomplete",
                            pid, time_budget, len(rows))
+        if truncated or time_boxed:
+            try:
+                self._incomplete_walks.add(pid)
+            except Exception:
+                pass
         return rows
 
     @staticmethod
@@ -508,20 +539,41 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             pre = classify_process(name, command, scope, parent_name, parent_command,
                                    child_signals=derive_child_signals(children.get(pid, [])),
                                    kernel_signals=None)
-            if pre.selected or link_shaped or pid in browser_parent_pids:
+            # "Marked uncertain" means uncertain with real evidence (markers,
+            # debug arguments, parent/child signals) — the evidence-free
+            # no_role_evidence bucket is every unrelated service on a real
+            # dump and is exactly the hundreds-of-walks case being removed.
+            uncertain_marked = (pre.role == "uncertain" and "no_role_evidence" not in pre.evidence)
+            if pre.selected or uncertain_marked or link_shaped or pid in browser_parent_pids:
                 walked.add(pid)
                 rows.append((proc, pid, name, command, parent_pid))
         return rows
 
-    def _resolve_transports(self, process_rows):
+    def _resolve_transports(self, process_rows, deadline=None):
         """Match handle tables across processes into debug-transport evidence.
 
         Returns (matches, signals_by_pid); the match rows carry the
         handle-level claim ('PID 4412 holds handle 0x1c to the browser's
-        debug pipe') that netscan's port-level view cannot.
+        debug pipe') that netscan's port-level view cannot.  The walk honours
+        a monotonic deadline (``--handle-walk-timeout`` seconds by default):
+        on expiry the remaining candidate walks are skipped with a warning,
+        and affected rows are later flagged ``handle_walk_partial`` rather
+        than the run failing.
         """
+        if deadline is None:
+            timeout = float(getattr(self, "_handle_walk_timeout", 20.0))
+            deadline = time.monotonic() + timeout if timeout > 0 else float("inf")
+        self._incomplete_walks = set()
+        self._handle_walk_budget_expired = False
         holds, names, browser_like, pipe_pids = {}, {}, set(), set()
-        for proc, pid, name, command, _parent in process_rows:
+        for index, (proc, pid, name, command, _parent) in enumerate(process_rows):
+            if time.monotonic() >= deadline:
+                skipped = [row[1] for row in process_rows[index:]]
+                self._incomplete_walks.update(skipped)
+                self._handle_walk_budget_expired = True
+                vollog.warning("Glasshouse handle-walk-timeout expired; %d candidate walk(s) skipped (affected rows carry handle_walk_partial)",
+                               len(skipped))
+                break
             names[pid] = name
             cmd_image = image_from_command(command)
             if name in BROWSER_NAMES or cmd_image in BROWSER_NAMES:
@@ -695,6 +747,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
     def run(self):
         columns = [(name, kind) for name, kind in (("PID", int), ("Process", str), ("Role", str), ("Role evidence", str), ("Time (ms)", int), ("Framework", str), ("Action", str), ("Method", str), ("Target", str), ("Detail", str), ("Risk", str), ("Flags", str), ("Count", int), ("Offset", format_hints.Hex))]
         def generate():
+            # Integer options parse once, up front: a bad value names the
+            # offending option and falls back to its default instead of
+            # killing a run that is already minutes into memory reads.
+            options = {}
+            for option, default in (("rule-span-mb", 16), ("handle-walk-timeout", 20)):
+                try:
+                    options[option] = max(0, int(self.config.get(option, default)))
+                except (TypeError, ValueError):
+                    vollog.error("Glasshouse option %s must be an integer; using default %d", option, default)
+                    options[option] = default
+            self._handle_walk_timeout = float(options["handle-walk-timeout"])
             all_records = []
             evidence_records = []
             collected = []
@@ -733,6 +796,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             parser_exceptions = 0
             triage_hits_total = 0
             triage_errors_total = 0
+            transport_errors = []
             for proc, pid, name, command, role, role_evidence in candidates:
                 hits, scan_stats = self._scan_process(proc, pid, name)
                 for key in stats_totals:
@@ -743,10 +807,21 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 triage_errors_total += scan_stats.get("yara_triage_errors", 0)
                 # Evidence for the rules keeps every recovered offset: the
                 # default aggregation hides duplicate offsets and a real
-                # co-location can disappear with them.
+                # co-location can disappear with them.  Every hit is kept —
+                # an unexpected Action shape is flagged, never fatal.
                 for hit in hits:
-                    self._annotate_hit(hit)
-                    evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                    try:
+                        self._annotate_hit(hit)
+                    except Exception as exc:
+                        try:
+                            hit.action.add_flag("annotate_error")
+                        except Exception:
+                            pass
+                        vollog.warning("Glasshouse hit annotation failed (%s); hit kept", type(exc).__name__)
+                    try:
+                        evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                    except Exception as exc:
+                        vollog.warning("Glasshouse hit kept out of rule evidence (%s)", type(exc).__name__)
                 collected.append((pid, name, role, role_evidence, hits))
             # Pair recovered responses with their commands before building
             # rows: attempts without outcomes must not read as successes.
@@ -763,21 +838,34 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             for pid, name, role, role_evidence, hits in collected:
                 offsets_by_key = {}
                 for hit in hits:
-                    offsets_by_key.setdefault(hit.action.key(), []).append(hit.offset)
-                for hit, count in aggregate_hits(hits, self.config.get("all-hits", False)):
-                    action = hit.action
-                    if action.direction == "response":
+                    try:
+                        offsets_by_key.setdefault(hit.action.key(), []).append(hit.offset)
+                    except Exception:
                         continue
-                    region = hit.region
-                    record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
-                              "action": action.kind.value, "method": action.method, "target": action.target, "detail": action.detail,
-                              "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
-                              "offsets": offsets_by_key.get(action.key(), [hit.offset]),
-                              "region": ({"start": region.start, "size": region.size, "private": region.private,
-                                          "path": region.path, "protection": region.protection} if region is not None else None),
-                              "session": action.session, "message_id": action.message_id, "source": action.source,
-                              "outcome": action.outcome, "confidence": action.confidence}
-                    all_records.append(record)
+                try:
+                    grouped = aggregate_hits(hits, self.config.get("all-hits", False))
+                except Exception as exc:
+                    vollog.warning("Glasshouse hit aggregation skipped (%s); emitting one row per hit", type(exc).__name__)
+                    grouped = [(hit, 1) for hit in hits]
+                for hit, count in grouped:
+                    try:
+                        action = hit.action
+                        if action.direction == "response":
+                            continue
+                        region = hit.region
+                        record = {"pid": pid, "process": name, "role": role, "role_evidence": role_evidence, "time": action.timestamp_ms, "framework": action.framework,
+                                  "action": action.kind.value, "method": action.method, "target": action.target, "detail": action.detail,
+                                  "risk": action.risk.value, "flags": action.flags, "count": count, "offset": hit.offset,
+                                  "offsets": offsets_by_key.get(action.key(), [hit.offset]),
+                                  "region": ({"start": region.start, "size": region.size, "private": region.private,
+                                              "path": region.path, "protection": region.protection} if region is not None else None),
+                                  "session": action.session, "message_id": action.message_id, "source": action.source,
+                                  "outcome": action.outcome, "confidence": action.confidence,
+                                  "corroboration": []}
+                        all_records.append(record)
+                    except Exception as exc:
+                        vollog.warning("Glasshouse skipped a record with unexpected Action shape (%s); remaining rows unaffected",
+                                       type(exc).__name__)
             if self.config.get("stats", False):
                 for parser_name in ("cdp", "playwright"):
                     vollog.info(
@@ -789,8 +877,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     )
                 vollog.info("Glasshouse stats yara triage: hits=%d errors=%d (triage only)",
                             triage_hits_total, triage_errors_total)
+                vollog.info("Glasshouse stats transports: row_errors=%d (transport_row_errors; malformed matches skipped, run continued)",
+                            len(transport_errors))
             for record in handle_transport_rows(getattr(self, "_transport_matches", []),
-                                                getattr(self, "_transport_names", {})):
+                                                getattr(self, "_transport_names", {}),
+                                                incomplete_pids=getattr(self, "_incomplete_walks", ()),
+                                                errors=transport_errors,
+                                                walk_partial=bool(getattr(self, "_handle_walk_budget_expired", False))):
                 all_records.append(record)
             if not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
@@ -798,18 +891,22 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         "framework": action.framework, "action": action.kind.value, "method": action.method,
                         "target": action.target, "detail": action.detail, "risk": action.risk.value,
                         "flags": action.flags, "count": 1, "offset": None, "session": "",
-                        "message_id": None, "source": "netscan", "confidence": action.confidence})
-            rule_span = max(0, int(self.config.get("rule-span-mb", 16))) * 1024 * 1024
+                        "message_id": None, "source": "netscan", "confidence": action.confidence,
+                        "corroboration": []})
+            rule_span = options["rule-span-mb"] * 1024 * 1024
             findings = []
             try:
                 findings = find_new_origin_after_sensitive(evidence_records)
-                temporal_keys = {(item.pid, item.evidence_offsets) for item in findings}
+            except Exception as exc:
+                vollog.warning("Glasshouse new-origin rule skipped (%s); other rules still run",
+                               type(exc).__name__)
+            temporal_keys = {(item.pid, item.evidence_offsets) for item in findings}
+            try:
                 findings.extend(item for item in find_possible_sensitive_transfer(evidence_records, max_offset_span=rule_span)
                                 if (item.pid, item.evidence_offsets) not in temporal_keys)
             except Exception as exc:
-                vollog.warning("Glasshouse sequence rules skipped (%s); protocol rows are unaffected",
+                vollog.warning("Glasshouse sensitive-transfer rule skipped (%s); other rules still ran",
                                type(exc).__name__)
-                findings = []
             for finding in findings:
                 offsets = list(finding.evidence_offsets)
                 all_records.append({"pid": finding.pid, "process": finding.process, "role": "finding", "role_evidence": [finding.rule_id],
@@ -818,7 +915,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "flags": ["timestamp_ordered"] if finding.rule_id == "new_origin_after_sensitive" else ["co_located_not_temporal"],
                     "count": 1, "offset": min(offsets) if offsets else 0,
                     "session": "", "message_id": None, "source": "sequence-rules", "confidence": finding.confidence,
-                    "evidence_offsets": offsets})
+                    "evidence_offsets": offsets, "corroboration": []})
             all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"] if r["offset"] is not None else -1))
             jsonl_path = self.config.get("jsonl")
             if jsonl_path:
@@ -830,8 +927,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         for record in all_records:
                             payload = dict(record)
                             payload.update(timesketch_fields(record))
-                            output.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                except OSError as exc:
+                            output.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+                except (OSError, TypeError) as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)
                     yield (0, (0, "glasshouse", "error", "jsonl_output_failed", renderers.NotApplicableValue(), "", "jsonl_error", "", "", type(exc).__name__, "info", "output_error", 0, format_hints.Hex(0)))
             for index, row in enumerate(all_records):

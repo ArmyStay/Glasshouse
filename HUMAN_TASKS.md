@@ -74,6 +74,7 @@ explains everything in plain language.
 7. [ ] Run the preflight script and fix **every** problem it reports (do not
    skip any):
    ```powershell
+   .\lab\check.ps1 -SelfCheck   # proves the adapter loads, no image needed
    .\lab\check.ps1
    ```
    These PowerShell scripts have never been run on a real Windows host
@@ -95,7 +96,9 @@ explains everything in plain language.
    to run things inside the VM; it is not saved).
 3. [ ] Wait. The script starts a test agent in the VM, lets it drive a
    browser on the canary page, then dumps the VM's memory. It writes
-   everything into `results\run-<timestamp>\`.
+   everything into `results\run-<timestamp>\` — including `verdict.json`,
+   which is written **even if the run fails** and names the criterion that
+   stopped it.
 
 ## Phase 3 — Check the results (this is the important part)
 
@@ -110,18 +113,22 @@ explains everything in plain language.
 1. [ ] Check the dump happened: `windows-info.log` and `windows-pslist.log`
    exist and look sane, and you can see both a `python.exe` (the agent) and a
    `chrome.exe`/`msedge.exe` (the browser) in the process list.
-2. [ ] Open `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and
+2. [ ] Read `verdict.json` first: its booleans say exactly which acceptance
+   criteria this run met (driver classified, Playwright/CDP recovered, cookie
+   read, handle transport, listeners, sequence finding). Then fill in
+   `docs/RUN_REPORT_TEMPLATE.md` and send it back.
+3. [ ] Open `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and
    `glasshouse.jsonl`. You should see the demo actions recovered: the page
    navigation, the typing (shown as `[REDACTED:typed-input len=…]`, never the
    real text), a cookie read, and the canary marker from the page.
    - Remember: a process name, or a network listener, or a page effect alone
      is **not** proof. The proof is the recovered protocol messages.
-3. [ ] **Check the controller was found by evidence, not by name.** The agent
+4. [ ] **Check the controller was found by evidence, not by name.** The agent
    runs unlabelled (no special command line). In `glasshouse.jsonl`, the
    agent's process should show evidence like `child_browser_debug_transport`
    or `child_marker:…` — i.e. "this process launched a browser with a debug
    pipe". If it is only found because of its file name, something is wrong.
-4. [ ] **Check the handle rows** (source `handles`, methods
+5. [ ] **Check the handle rows** (source `handles`, methods
    `HANDLE.shared_file_object` / `HANDLE.shared_pipe_name` /
    `HANDLE.debug_pipe`). You want a row like
    *PID 4412 holds handle 0x1c … same pipe object … chrome.exe PID 6104
@@ -129,24 +136,24 @@ explains everything in plain language.
    shared the debug pipe. (A shared anonymous pipe can also be a
    output-capture pipe; each row says which claim it is making. This feature
    has never been tested on a real image before — this run is its first test.)
-5. [ ] **Verify the canary (optional but recommended):** the run used
+6. [ ] **Verify the canary (optional but recommended):** the run used
    `--canary-file`. Check `canary.match` rows in the JSONL: they show only
    salted digests and offsets, never the canary text. Anyone with the canary
    file can verify the digests offline. (If you ever make your own canary, it
    must be random/long — a guessable word could be brute-forced from the
    published digests. Forms under 8 characters are dropped with a warning.)
-6. [ ] **Compare with what the demo actually did.** The guest agent's log
+7. [ ] **Compare with what the demo actually did.** The guest agent's log
    lists the actions it performed. Make a small table: expected vs recovered.
    Write down anything missing and anything extra. If there are **zero** hits,
    find out which reason it was: (a) no candidate messages found,
    (b) candidates found but rejected, (c) the process was not selected for
    scanning, or (d) memory/symbols could not be read. Each is different, and
    "zero hits" never proves the activity did not happen.
-7. [ ] **Keep everything private.** The memory dump contains everything that
+8. [ ] **Keep everything private.** The memory dump contains everything that
    was in the VM's RAM. Keep `results\run-…\` and `mem.elf` access-controlled.
    Never commit them, never upload them to a public issue/PR, never put real
    passwords or personal data in the demo.
-8. [ ] **If it worked: do it again** from the clean snapshot (at least one
+9. [ ] **If it worked: do it again** from the clean snapshot (at least one
    repeat run). Write a short lab note: Windows build, tool versions, the
    exact commands, the image SHA-256, date/time zone, whether symbols
    worked, and your expected-vs-recovered table.

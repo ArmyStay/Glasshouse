@@ -8,6 +8,36 @@ Page.navigate\0Input.insertText\0Runtime.evaluate\0Network.requestWillBeSent\0
 
 Those bytes are ordinary static strings. The scanner first looks for a quoted JSON `method`/Playwright API anchor, locates a containing object, decodes it as JSON, and asks the relevant parser to validate its message shape. A string-table hit without a well-formed enclosing record is rejected. This lowers false positives; it does not prove every accepted record is genuine or complete. Scanner `--stats` counts candidate anchors (including repeated observations in overlapping chunks), finder failures, parser rejections, and accepted hits per parser. These are diagnostic counts, not unique-message counts.
 
+## What the first Windows run is expected to get wrong
+
+Naming expected failures in advance stops a bad run from reading as a broken
+tool. The first run is **expected** to show some of the following; each is a
+known limitation, not a regression:
+
+- **Firefox selected with no parser:** `firefox.exe` is classified as a
+  browser (`browser_unparsed:firefox`) and scanned, but the CDP/Playwright
+  parsers target Chromium-family protocols — Firefox rows will be empty or
+  effect-only.
+- **Pipe transport invisible to netscan:** `--remote-debugging-pipe`
+  sessions use a handle, not a TCP socket. `netscan` correlation reports
+  nothing for them by design; the handle walk (`source: handles`) is the
+  only witness. Absence of netscan rows is not evidence of absence.
+- **Renderer processes produce effects-only rows:** browser *renderers* hold
+  the page content, not the control messages; rows carved from them describe
+  effects (URLs, DOM text) with weaker attribution than controller rows.
+- **Symbol download stalls:** a cold symbol cache downloads from Microsoft on
+  first use; a slow or blocked network makes `windows.info` hang or fail.
+  That is an environment problem — re-run with a warmed cache, and never
+  read a symbol failure as "no evidence".
+- **Handle walks can be partial:** large tables are truncated at
+  `HANDLE_ENTRY_CAP`, time-boxed per process, and budget-limited across
+  processes (`--handle-walk-timeout`); affected rows carry
+  `handle_walk_partial`.
+- **The unlabelled driver may need its evidence chain intact:** if the
+  driver's browser child dies before capture or its handle table is paged
+  out, selection falls back to weaker signals. A run that does not recover
+  the driver is a data point about the image, not proof the method fails.
+
 ## Known blind spots
 
 - **CDP pipe transport:** `--remote-debugging-pipe` produces explicit process-role evidence (`debug_pipe_transport`), but pipes are not visible to `netscan`. Absence of socket evidence says nothing about whether a pipe session existed.
