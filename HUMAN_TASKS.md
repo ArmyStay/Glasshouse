@@ -45,26 +45,32 @@ explains everything in plain language.
    of public pull requests — only send them directly to the organizers.
 2. [ ] **Read the official contest page** and re-check the rules. Notes in this
    repository can go stale; the contest page is the truth.
-3. [ ] **Check your Windows machine** (a Windows 10/11 PC or VM) has:
-   - VirtualBox installed,
-   - Python installed on the host,
-   - internet access to the Windows symbol server (needed once, for debugging
-     symbols — see step 5).
+3. **Check your Windows machine** (a Windows 10/11 PC or VM) has:
+   - [x] VirtualBox installed.
+   - [x] The `py` launcher available on the host.
+   - [ ] Internet access to the Windows symbol server (needed once, for
+     debugging symbols — see step 5).
+   Verified 9 December 2026: VirtualBox is installed and the host `py`
+   launcher can run the project checks.
 
 ## Phase 1 — Build the lab VM (one-time setup)
 
-1. [ ] Create a **disposable Windows 10/11 VM** in VirtualBox. Take a clean
-   snapshot now. (Everything in the VM is test data only.)
-2. [ ] Install **VirtualBox Guest Additions** in the VM.
-3. [ ] Share this repository into the VM (a shared folder), so the guest can
+1. [x] Create and configure a **disposable Windows 10/11 VM** in VirtualBox.
+   Verified 10 December 2026: `Glasshouse-Win11` is registered with a
+   Windows 11 ISO attached, a 64 GB virtual disk, and 4 GB RAM.
+2. [ ] Install Windows in the VM and take a clean snapshot. (Everything in
+   the VM is test data only.) The VM is currently powered off; guest
+   installation and the snapshot are still pending.
+3. [ ] Install **VirtualBox Guest Additions** in the VM.
+4. [ ] Share this repository into the VM (a shared folder), so the guest can
    read it at a path like `C:\Glasshouse`.
-4. [ ] Inside the VM, install Python, then install Playwright **and** its
+5. [ ] Inside the VM, install Python, then install Playwright **and** its
    Chromium browser into that same Python.
-5. [ ] On the host, warm the Windows symbol cache if you can (or just make
+6. [ ] On the host, warm the Windows symbol cache if you can (or just make
    sure the machine can reach the symbol server). The lab script accepts a
    cold cache (`-AllowColdSymbols`) but symbol failures must stay visible —
    a symbol failure must never look like "nothing found".
-6. [x] On the host, from the repository root, run the checks:
+7. [x] On the host, from the repository root, run the checks:
    ```powershell
    py -m pip install -r requirements-dev.txt
    py -m pytest -q
@@ -74,18 +80,20 @@ explains everything in plain language.
    Verified 9 December 2026: all 130 tests passed and plugin compilation
    passed. This host needed the Hypothesis package installed from PyPI because
    its configured package index did not provide it.
-7. [ ] Run the preflight script and fix **every** problem it reports (do not
+8. [x] Run the preflight script and fix **every** problem it reports (do not
    skip any):
    ```powershell
+   $env:PATH = "C:\Program Files\Oracle\VirtualBox;$env:PATH"
    .\lab\check.ps1 -SelfCheck -Python py   # proves the adapter loads, no image needed
    .\lab\check.ps1 -Python py -AllowColdSymbols
    ```
-   Status 9 December 2026: the adapter self-check passed; full preflight is
-   still blocked because `VBoxManage.exe` is not on `PATH`.
-   The scripts have been exercised on this Windows host, but the full lab
-   preflight still needs a working VirtualBox installation. Keep the console
-   transcript.
-8. [ ] Confirm the canary web page is reachable from the VM:
+   Verified 9 December 2026: both checks passed after adding the installed
+   VirtualBox directory to this PowerShell session's `PATH`. Symbols were
+   uncached; `-AllowColdSymbols` kept that warning visible.
+   `VBoxManage list vms` now lists `Glasshouse-Win11`; Windows installation
+   and guest configuration are tracked in the following steps. Keep the
+   console transcript.
+9. [ ] Confirm the canary web page is reachable from the VM:
    `http://10.0.2.2:8765/` (the host runs the canary server on port 8765).
    Check the host firewall allows **only** this disposable lab traffic. Never
    expose that server to a real network.
@@ -94,6 +102,7 @@ explains everything in plain language.
 
 1. [ ] From the repository root on the **host**, run:
    ```powershell
+   $env:PATH = "C:\Program Files\Oracle\VirtualBox;$env:PATH"
    $pythonScripts = py -c "import sysconfig; print(sysconfig.get_path('scripts'))"
    $env:PATH = "$pythonScripts;$env:PATH"
    .\lab\spike.ps1 -Python py -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/" -CanaryFile ".\results\canary.txt"
