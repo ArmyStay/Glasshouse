@@ -4,12 +4,29 @@ This is the complete to-do list. Each step is one action. Do them in order.
 Everything here is work that only a person on a Windows machine (and with an
 email account) can do.
 
-**Where the project stands today:** the tool is written and has 107 automated
-tests, but it has **never been run on a real Windows memory image**. Until you
-complete Phase 2–4, nobody can claim it works on Windows. That is the single
-most important thing on this list.
+**Where the project stands today:** the tool is written and has 115 automated
+tests, but it has **never been run on a real Windows memory image**. The
+memory sample is a **required submission artifact** — without it the entry is
+incomplete no matter how good the code is. Seven rounds of review fixed
+bugs, but added surface without adding a single observed hit from real RAM.
+That is the wrong slope.
 
-**Deadline:** 31 December 2026 — but plan to submit around **21–24 December**,
+**THE PLAN — read this before touching anything:**
+
+1. **Features are frozen.** No new capability until the first Windows run
+   lands. Every PR from here is validation-only.
+2. **Run the lab THIS WEEK** (not 28 December): `lab/check.ps1`, then
+   `lab/spike.ps1` (positive run), then the negative run (Phase 4).
+3. **Fix whatever the first run breaks.** It will break something — that is
+   exactly why it must happen now and not on the 28th.
+4. **Only after that**, one feature PR if the calendar still allows.
+
+The go/no-go is concrete: if the first run recovers a Playwright fill and a
+`Storage.getCookies` from the Windows core, you have a submission. If it
+recovers **nothing**, you need three weeks of parser work — not three weeks
+of new features — and you would rather learn that this week.
+
+**Deadline:** 31 December 2026 — plan to submit around **21–24 December**,
 not on the last day.
 
 **Need to explain the project to someone?** Read `docs/EXPLAINER.md` first. It
@@ -66,7 +83,7 @@ explains everything in plain language.
    Check the host firewall allows **only** this disposable lab traffic. Never
    expose that server to a real network.
 
-## Phase 2 — Do the first test run
+## Phase 2 — Do the first test run (THIS WEEK, not 28 Dec)
 
 1. [ ] From the repository root on the **host**, run:
    ```powershell
@@ -81,6 +98,14 @@ explains everything in plain language.
    everything into `results\run-<timestamp>\`.
 
 ## Phase 3 — Check the results (this is the important part)
+
+0. [ ] **Go/no-go, decided this week.** If you recover a Playwright fill
+   (typed input row) and a `Storage.getCookies` row from the Windows core →
+   you have a submission: continue to Phase 4–6. If you recover **nothing**
+   → stop adding anything else and budget ~3 weeks of **parser** work; write
+   down which of the four zero-hit reasons (a–d, step 6) it was and fix
+   THAT. Either outcome is fine to learn now; neither is fine to learn on
+   28 December.
 
 1. [ ] Check the dump happened: `windows-info.log` and `windows-pslist.log`
    exist and look sane, and you can see both a `python.exe` (the agent) and a
@@ -176,7 +201,10 @@ Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
    spare time for problems (rejected attachment, transfer issue, questions).
    Do not wait for the 31st.
 
-## Phase 7 — Only if time remains (nice-to-haves, in priority order)
+## Phase 7 — Only after the first run lands, and only if time remains
+
+Features are frozen until Phase 2–4 are done. After that, at most **one**
+feature PR if the calendar allows. In priority order:
 
 1. [ ] **Ground-truth benchmark:** keep the positive run (Phase 2/3) and the
    negative run (Phase 4); write expected-vs-recovered for both, including
@@ -197,8 +225,8 @@ Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
 | Dates | Do |
 |---|---|
 | Now | Phase 0 (email + rules + machine check) |
-| Next 2–3 days | Phase 1–2 (lab + first run), fix what breaks |
-| Then 2–3 days | Phase 3–4 (assess + negative run), repeat runs |
+| **This week** | Phase 1–2 (lab + first run), fix what breaks — features frozen |
+| **This week** | Phase 3–4 (go/no-go + negative run), repeat runs |
 | 16–20 Dec | Phase 5–6 (package + write-up + peer review) |
 | 21–24 Dec | Send the submission |
 | 25–30 Dec | Spare time only |

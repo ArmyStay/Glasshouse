@@ -2,7 +2,7 @@
 
 Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP), Playwright, and MCP tool-call records into a shared action timeline. **Read [the write-up](docs/WRITEUP.md) for the story, the before-and-after, and the ten-minute quickstart. New to the project or explaining it to someone? Start with [the plain-language explainer](docs/EXPLAINER.md).**
 
-> **Prototype status:** protocol parsers and a synthetic-memory scanner are implemented. The adapter has been checked for discovery and CLI option registration against Volatility 3.28.2, but has not been run against a Windows memory image. Its optional `netscan` correlation is best-effort and depends on image/symbol support. A supplied report describes Linux process-memory experiments, but the raw dumps were not included and have not been independently rerun here; this is not Windows image validation. See [the validation notes](docs/VALIDATION_REAL_MEMORY.md) and [gap analysis](docs/GAP_ANALYSIS.md).
+> **Prototype status:** protocol parsers and a synthetic-memory scanner are implemented. The adapter has been checked for discovery and CLI option registration against Volatility 3 (volatility3 2.28.2), but has not been run against a Windows memory image. Its optional `netscan` correlation is best-effort and depends on image/symbol support. A supplied report describes Linux process-memory experiments, but the raw dumps were not included and have not been independently rerun here; this is not Windows image validation. See [the validation notes](docs/VALIDATION_REAL_MEMORY.md) and [gap analysis](docs/GAP_ANALYSIS.md).
 
 ## What it looks for
 
@@ -55,7 +55,7 @@ The Windows run has not yet been performed. To run the first end-to-end spike fr
 .\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/"
 ```
 
-This creates `results/run-<timestamp>/` with the memory core, JSONL, summary, and logs. Do not describe Windows recovery as validated until a successful run directory has been reviewed. See [false-positive notes](docs/FALSE_POSITIVE_NOTES.md) and [the Windows lab guide](docs/LAB_WINDOWS.md). The install pin uses the published PyPI version `volatility3==2.28.2`; Volatility 3 is the framework's product name, not the distribution version string.
+This creates `results/run-<timestamp>/` with the memory core, JSONL, summary, and logs. Do not describe Windows recovery as validated until a successful run directory has been reviewed. See [false-positive notes](docs/FALSE_POSITIVE_NOTES.md) and [the Windows lab guide](docs/LAB_WINDOWS.md). The install pin is `volatility3==2.28.2` — the framework is **Volatility 3 (volatility3 2.28.2)**: "Volatility 3" is the product name, "2.28.2" is the PyPI distribution version, and it is not "Volatility 2" or "3.28.2".
 
 ## Safety and privacy
 

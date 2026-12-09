@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import logging
+import time
 from datetime import datetime, timezone
 import re
 
@@ -21,7 +22,7 @@ from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
 from volatility3.plugins.glasshouse.parsers.redact import sanitize_text
 from volatility3.plugins.glasshouse.parsers.transport import HandleRef, TransportMatch, match_transports
-from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, image_from_command
+from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, RUNTIME_NAMES, image_from_command
 from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
 from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
@@ -42,6 +43,7 @@ def aggregate_hits(hits, all_hits=False):
 
 #: Per-process handle-table entries walked before evidence is capped.
 HANDLE_ENTRY_CAP = 8192
+HANDLE_WALK_SECONDS = 10.0
 
 
 def timesketch_fields(record):
@@ -63,10 +65,17 @@ def timesketch_fields(record):
                            else "no wall-clock time recovered; ordering is memory-offset only"),
     }
     when = record.get("time")
+    if isinstance(when, bool):
+        when = None
+    elif isinstance(when, str):
+        try:
+            when = float(when.strip())
+        except ValueError:
+            when = None
     if isinstance(when, (int, float)):
         try:
             fields["datetime"] = datetime.fromtimestamp(when / 1000, tz=timezone.utc).isoformat()
-        except (OverflowError, OSError, ValueError):
+        except (TypeError, ValueError, OverflowError, OSError, ArithmeticError):
             pass
     return fields
 
@@ -75,9 +84,19 @@ def handle_transport_rows(matches, names):
     """Build evidence rows from transport matches (pure, testable)."""
     rows = []
     for match in matches:
-        refs = match.refs
-        anchor = next((ref for ref in refs if ref.pid not in ()), refs[0])
-        detail = match.detail
+        try:
+            refs = match.refs
+            if not refs:
+                # A match without refs is malformed evidence, not a reason to
+                # kill the run over an image that took ten minutes to scan.
+                vollog.warning("Glasshouse skipped transport match with no refs (%s)",
+                               getattr(match, "kind", "?"))
+                continue
+            anchor = next((ref for ref in refs if ref.pid not in ()), refs[0])
+            detail = match.detail
+        except Exception as exc:
+            vollog.warning("Glasshouse skipped malformed transport match (%s)", type(exc).__name__)
+            continue
         rows.append({
             "pid": anchor.pid, "process": names.get(anchor.pid, "unknown.exe"),
             "role": "transport", "role_evidence": list(match.flags), "time": None,
@@ -199,7 +218,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if parent_pid is not None:
                 children.setdefault(parent_pid, []).append((name, command))
 
-        handle_matches, kernel_signals = self._resolve_transports(process_rows)
+        handle_matches, kernel_signals = self._resolve_transports(
+            self._transport_walk_rows(process_rows, by_pid, children, scope))
         self._transport_matches = handle_matches
         self._transport_names = {pid: row[2] for pid, row in by_pid.items()}
         for proc, pid, name, command, parent_pid in process_rows:
@@ -249,7 +269,20 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         # A fixed declared port is exact evidence.  Port zero asks Chromium to
         # bind an ephemeral listener, so correlate that PID's listener first,
         # then accept endpoints targeting the discovered ports.
-        listeners = []             # (pid, local_addr, local_port, matched_flag)
+        def _matched(pid, port):
+            return port in expected_ports or pid in dynamic_port_pids
+
+        def _member(obj, *names):
+            for name in names:
+                try:
+                    value = getattr(obj, name)
+                except Exception:
+                    continue
+                if value is not None:
+                    return value
+            return None
+
+        listeners = []             # (pid, local_addr, local_port, matched)
         inbound = []               # browser-owned sockets accepted on a correlated port
         candidate_endpoints = []   # (pid, local_addr, local_port, remote_addr, remote_port, state)
         object_errors = 0
@@ -259,13 +292,38 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 if not is_endpoint and not isinstance(obj, network._TCP_LISTENER):
                     continue
                 pid = int(obj.get_owner_pid())
-                local_port = int(obj.LocalPort)
-                local_addr = obj.get_local_address()
                 if not is_endpoint:
-                    # Bare TcpL pool object: a listener with no endpoint record.
+                    # Bare TcpL objects carry Port/LocalAddr — they have NO
+                    # LocalPort, State, or AddrInfo member (see the netscan
+                    # symbol tables), so read the members that exist or real
+                    # dumps silently drop every bare listener here.
+                    port_value = _member(obj, "Port", "LocalPort")
+                    if port_value is None:
+                        raise ValueError("listener without port member")
+                    local_port = int(port_value)
+                    local_addr = None
+                    try:
+                        local_addr = obj.get_local_address()
+                    except Exception:
+                        local_addr = None
+                    if local_addr is None:
+                        try:
+                            for _ver, laddr, _raddr in obj.dual_stack_sockets():
+                                local_addr = laddr
+                                break
+                        except Exception:
+                            local_addr = None
+                    # The same expected_ports test runs in this branch: a bare
+                    # kernel-proven listener on a declared debug port is strong
+                    # evidence (0.7), not a no_debug_port_flag guess (0.45).
                     if pid in browser_pids:
-                        listeners.append((pid, local_addr, local_port, None))
+                        listeners.append((pid, local_addr, local_port, _matched(pid, local_port)))
                     continue
+                port_value = _member(obj, "LocalPort", "Port")
+                if port_value is None:
+                    raise ValueError("endpoint without port member")
+                local_port = int(port_value)
+                local_addr = obj.get_local_address()
                 remote_port = int(obj.RemotePort)
                 remote_addr = obj.get_remote_address()
                 try:
@@ -274,7 +332,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     state = "UNKNOWN"
                 if "LISTEN" in state:
                     if pid in browser_pids:
-                        listeners.append((pid, local_addr, local_port, obj))
+                        listeners.append((pid, local_addr, local_port, _matched(pid, local_port)))
                 elif pid in browser_pids:
                     # Accepted connection to a browser socket (e.g. a remote
                     # client of a debug port bound to 0.0.0.0); scored below.
@@ -286,18 +344,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
 
-        def _matched(pid, port):
-            return port in expected_ports or pid in dynamic_port_pids
-
         correlated_ports = set(expected_ports)
-        correlated_ports.update(port for pid, _address, port, _obj in listeners if _matched(pid, port))
+        correlated_ports.update(port for pid, _address, port, matched in listeners if matched)
         endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
         inbound = [item for item in inbound if item[2] in correlated_ports]
 
         actions = []
-        for pid, address, port, obj in listeners:
+        for pid, address, port, matched in listeners:
             display_address = str(address) if address is not None else "unknown"
-            if _matched(pid, port):
+            if matched:
                 detail = ("listener matches ephemeral browser remote-debugging-port=0" if pid in dynamic_port_pids
                           else "listener matches browser remote-debugging-port")
                 flags = ["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else [])
@@ -339,26 +394,36 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         A message carved from a file-backed region (page cache, hostile page
         content ingested by an agent) is weaker evidence than one from a
         private heap, and an RWX region is itself suspicious (malfind-style).
+        An unexpected Hit/Action shape must never kill a scan that already
+        spent ten minutes reading memory: failures degrade to "not annotated".
         """
-        region = hit.region
-        action = hit.action
-        if region is None:
-            return
-        if region.path:
-            action.add_flag("file_backed_evidence")
-            action.confidence = round(action.confidence * 0.6, 2)
-        protection = (region.protection or "").upper()
-        if "EXECUTE" in protection and "WRITE" in protection:
-            action.add_flag("rwx_region", Risk.MEDIUM)
+        try:
+            region = hit.region
+            action = hit.action
+            if region is None:
+                return
+            if region.path:
+                action.add_flag("file_backed_evidence")
+                action.confidence = round(action.confidence * 0.6, 2)
+            protection = (region.protection or "").upper()
+            if "EXECUTE" in protection and "WRITE" in protection:
+                action.add_flag("rwx_region", Risk.MEDIUM)
+        except Exception as exc:
+            vollog.warning("Glasshouse hit annotation skipped for unexpected Action shape (%s)",
+                           type(exc).__name__)
 
-    def _read_handles(self, proc, pid):
+    def _read_handles(self, proc, pid, time_budget=HANDLE_WALK_SECONDS):
         """Walk one process handle table into transport.HandleRef rows.
 
         Real kernel-object work: handle table -> _HANDLE_TABLE_ENTRY ->
         _OBJECT_HEADER -> object body address and name.  The body address is
-        what proves two processes share one pipe object.
+        what proves two processes share one pipe object.  Two safety valves
+        keep a real dump from stalling the run: an entry cap and a wall-clock
+        budget (a pathological or hostile table stops the walk, it does not
+        stop the scan).
         """
         rows = []
+        started = time.monotonic()
         try:
             object_table = proc.ObjectTable
         except Exception:
@@ -371,10 +436,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             vollog.warning("Glasshouse PID %d handle walk skipped: type map unavailable (%s)", pid, type(exc).__name__)
             return rows
         truncated = False
+        time_boxed = False
         try:
             for entry in win_handles.Handles.handles(self.context, kernel_name, object_table):
                 if len(rows) >= HANDLE_ENTRY_CAP:
                     truncated = True
+                    break
+                if time.monotonic() - started > time_budget:
+                    time_boxed = True
                     break
                 try:
                     obj_type = entry.get_object_type(type_map, cookie)
@@ -401,6 +470,47 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         if truncated:
             vollog.warning("Glasshouse PID %d handle table truncated at %d entries; transport evidence incomplete",
                            pid, HANDLE_ENTRY_CAP)
+        if time_boxed:
+            vollog.warning("Glasshouse PID %d handle walk time-boxed after %.1fs (%d rows); transport evidence incomplete",
+                           pid, time_budget, len(rows))
+        return rows
+
+    @staticmethod
+    def _transport_walk_rows(process_rows, by_pid, children, scope):
+        """Choose which processes deserve a handle-table walk.
+
+        Handle walks are the expensive part of transport resolution, so they
+        run after the cheap classification and only for plausible link ends:
+        a pre-classified candidate, a browser/runtime-shaped process (name or
+        command line), or the parent of a browser.  On a real dump this
+        replaces hundreds of kernel walks with a handful; each walk is also
+        time-boxed separately.  By design a renamed, unrelated binary whose
+        only evidence is a shared pipe handle is outside this scope.
+        """
+        def _image_names(name, command):
+            image = (name or "").lower().rsplit("\\", 1)[-1]
+            return image, image_from_command(command)
+
+        browser_parent_pids = set()
+        for _proc, _pid, name, command, parent_pid in process_rows:
+            image, cmd_image = _image_names(name, command)
+            if (image in BROWSER_NAMES or cmd_image in BROWSER_NAMES) and parent_pid is not None:
+                browser_parent_pids.add(parent_pid)
+        rows, walked = [], set()
+        for proc, pid, name, command, parent_pid in process_rows:
+            if pid in walked:
+                continue
+            image, cmd_image = _image_names(name, command)
+            link_shaped = (image in BROWSER_NAMES or cmd_image in BROWSER_NAMES
+                           or image in RUNTIME_NAMES or cmd_image in RUNTIME_NAMES)
+            parent = by_pid.get(parent_pid)
+            parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
+            pre = classify_process(name, command, scope, parent_name, parent_command,
+                                   child_signals=derive_child_signals(children.get(pid, [])),
+                                   kernel_signals=None)
+            if pre.selected or link_shaped or pid in browser_parent_pids:
+                walked.add(pid)
+                rows.append((proc, pid, name, command, parent_pid))
         return rows
 
     def _resolve_transports(self, process_rows):
@@ -640,8 +750,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 collected.append((pid, name, role, role_evidence, hits))
             # Pair recovered responses with their commands before building
             # rows: attempts without outcomes must not read as successes.
-            pair_responses(evidence_records)
-            correlate_agent_intent(evidence_records)
+            # Each rule call is guarded: one unexpected Action shape must not
+            # kill the scan after the expensive part is already done.
+            try:
+                pair_responses(evidence_records)
+            except Exception as exc:
+                vollog.warning("Glasshouse response pairing skipped (%s)", type(exc).__name__)
+            try:
+                correlate_agent_intent(evidence_records)
+            except Exception as exc:
+                vollog.warning("Glasshouse agent-intent correlation skipped (%s)", type(exc).__name__)
             for pid, name, role, role_evidence, hits in collected:
                 offsets_by_key = {}
                 for hit in hits:
@@ -682,10 +800,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         "flags": action.flags, "count": 1, "offset": None, "session": "",
                         "message_id": None, "source": "netscan", "confidence": action.confidence})
             rule_span = max(0, int(self.config.get("rule-span-mb", 16))) * 1024 * 1024
-            findings = find_new_origin_after_sensitive(evidence_records)
-            temporal_keys = {(item.pid, item.evidence_offsets) for item in findings}
-            findings.extend(item for item in find_possible_sensitive_transfer(evidence_records, max_offset_span=rule_span)
-                            if (item.pid, item.evidence_offsets) not in temporal_keys)
+            findings = []
+            try:
+                findings = find_new_origin_after_sensitive(evidence_records)
+                temporal_keys = {(item.pid, item.evidence_offsets) for item in findings}
+                findings.extend(item for item in find_possible_sensitive_transfer(evidence_records, max_offset_span=rule_span)
+                                if (item.pid, item.evidence_offsets) not in temporal_keys)
+            except Exception as exc:
+                vollog.warning("Glasshouse sequence rules skipped (%s); protocol rows are unaffected",
+                               type(exc).__name__)
+                findings = []
             for finding in findings:
                 offsets = list(finding.evidence_offsets)
                 all_records.append({"pid": finding.pid, "process": finding.process, "role": "finding", "role_evidence": [finding.rule_id],

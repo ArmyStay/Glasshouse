@@ -1,4 +1,5 @@
 pytest>=8.0
-# PyPI's volatility3 distribution is 2.28.2; this is the Volatility 3 framework 2.28.2 release.
+# Volatility 3 (volatility3 2.28.2): "Volatility 3" is the product name,
+# 2.28.2 is the published PyPI distribution version.
 volatility3==2.28.2
 hypothesis>=6.0
