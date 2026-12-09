@@ -10,7 +10,8 @@ param(
     [int]$CaptureDelaySeconds = 15,
     [int]$HoldSeconds = 180,
     [int]$BrowserDebugPort = 0,
-    [string]$CanaryFile = ""
+    [string]$CanaryFile = "",
+    [switch]$ExpectNegative
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -18,6 +19,31 @@ $ResultsRoot = Join-Path $RepoRoot "results"
 $RunName = "run-" + (Get-Date -Format "yyyyMMdd-HHmmss")
 $RunDir = Join-Path $ResultsRoot $RunName
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
+
+# Self-reporting run: verdict.json is written on success AND failure, and a
+# failure names the single criterion that stopped the run.
+$currentCriterion = "startup"
+$verdict = [ordered]@{
+    run = $RunName
+    vm = $VmName
+    completed = $false
+    failed_criterion = $null
+    error = $null
+    expect_negative = [bool]$ExpectNegative
+    criteria = [ordered]@{
+        windows_info_parsed = $null
+        pslist_rows = $null
+        driver_classified = $null
+        playwright_records_recovered = $null
+        cdp_commands_recovered = $null
+        cookie_read_recovered = $null
+        handle_transport_resolved = $null
+        netscan_listeners_found = $null
+        sequence_finding_emitted = $null
+        negative_control_clean = $null
+    }
+    note = "Booleans are derived from this run's artifacts only. negative_control_clean is set by a -ExpectNegative run; it is null for a driver run."
+}
 $ConsoleLog = Join-Path $RunDir "console.log"
 Start-Transcript -Path $ConsoleLog -Force | Out-Null
 $canaryPath = $null
@@ -44,9 +70,11 @@ function Invoke-LoggedNative {
 }
 
 try {
+    $currentCriterion = "preflight"
     $powerShellHost = (Get-Process -Id $PID).Path
     & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check.ps1") -Python $Python -CanaryPort $CanaryPort -AllowColdSymbols
     if ($LASTEXITCODE -ne 0) { throw "Lab preflight failed." }
+    $currentCriterion = "tool-discovery"
     $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
     $vbox = $vboxCommand.Source
     $volCommand = Get-Command $Volatility -ErrorAction Stop
@@ -64,6 +92,7 @@ try {
     if ($canaryUri.Scheme -ne "http" -or $canaryUri.Port -ne $CanaryPort) {
         throw "CanaryUrl must be an http URL using the selected canary port $CanaryPort."
     }
+    $currentCriterion = "canary-server"
     $canaryScript = Join-Path $RepoRoot "demo\canary_server.py"
     $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
         -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
@@ -73,6 +102,7 @@ try {
     }
     if (-not $canaryReady) { throw "Canary did not become reachable at $CanaryUrl; configure a guest-reachable host URL/firewall rule." }
 
+    $currentCriterion = "guest-credentials"
     $credential = Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName"
     $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential.Password)
     try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
@@ -86,6 +116,7 @@ try {
     # prove selection through process relationships and recovered protocol
     # evidence, not through a tagged argv.  -BrowserDebugPort is an opt-in
     # exception for exercising the netscan listener correlation.
+    $currentCriterion = "guest-agent"
     $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
         param($VBox, $VM, $GuestPy, $User, $Password, $Agent, $Url, $Hold, $Log, $DebugPort)
         $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
@@ -98,12 +129,14 @@ try {
     }
 
     Start-Sleep -Seconds $CaptureDelaySeconds
+    $currentCriterion = "vm-state-and-dump"
     $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
     if ($LASTEXITCODE -ne 0 -or ($vmInfo -join "`n") -notmatch 'VMState="running"') {
         throw "VirtualBox VM '$VmName' is not running; no guest process can be captured."
     }
     Invoke-LoggedNative -FilePath $vbox -Arguments @("debugvm", $VmName, "dumpvmcore", "--filename", $corePath) -LogPath (Join-Path $RunDir "dumpvmcore.log")
 
+    $currentCriterion = "agent-completion"
     if ((Wait-Job -Job $agentJob -Timeout ($HoldSeconds + 120)) -eq $null) {
         Stop-Job $agentJob -ErrorAction SilentlyContinue
         throw "Guest agent did not finish within the expected time; see $agentLog"
@@ -111,8 +144,11 @@ try {
     Receive-Job $agentJob | Out-File -FilePath (Join-Path $RunDir "guest-agent-job.log") -Encoding utf8
     if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
 
+    $currentCriterion = "windows.info"
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.info") -LogPath (Join-Path $RunDir "windows-info.log")
+    $currentCriterion = "windows.pslist"
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.pslist") -LogPath (Join-Path $RunDir "windows-pslist.log")
+    $currentCriterion = "glasshouse-run"
     $glasshouseArgs = @("-p", $pluginPath, "-f", $corePath, "glasshouse.controlplane.ControlPlane", "--jsonl", $jsonlPath, "--stats")
     if ($canaryPath) { $glasshouseArgs += @("--canary-file", $canaryPath) }
     Invoke-LoggedNative -FilePath $vol -Arguments $glasshouseArgs -LogPath (Join-Path $RunDir "glasshouse.log")
@@ -120,6 +156,25 @@ try {
     $records = @()
     if (Test-Path $jsonlPath) {
         $records = @(Get-Content $jsonlPath | Where-Object { $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+    }
+    $currentCriterion = "verdict-and-report"
+    # Explicit booleans per acceptance criterion, derived from this run's
+    # artifacts only.  $null means the artifact was not available to decide.
+    $count = { param($filter) @($records | Where-Object $filter).Count }
+    $verdict.criteria.windows_info_parsed = ((Test-Path (Join-Path $RunDir "windows-info.log")) -and ((Get-Item (Join-Path $RunDir "windows-info.log")).Length -gt 0))
+    $pslistLines = 0
+    if (Test-Path (Join-Path $RunDir "windows-pslist.log")) { $pslistLines = @(Get-Content (Join-Path $RunDir "windows-pslist.log") | Where-Object { $_.Trim() }).Count }
+    $verdict.criteria.pslist_rows = ($pslistLines -gt 1)
+    $verdict.criteria.driver_classified = ((& $count { $_.role -eq "controller" }) -gt 0)
+    $verdict.criteria.playwright_records_recovered = ((& $count { $_.framework -eq "playwright" }) -gt 0)
+    $verdict.criteria.cdp_commands_recovered = ((& $count { $_.framework -eq "cdp" }) -gt 0)
+    $verdict.criteria.cookie_read_recovered = ((& $count { $_.action -eq "read_cookies" -or "$($_.method)" -match "cookies" }) -gt 0)
+    $verdict.criteria.handle_transport_resolved = ((& $count { $_.source -eq "handles" }) -gt 0)
+    $verdict.criteria.netscan_listeners_found = ((& $count { $_.method -eq "TCP.debug_listener" }) -gt 0)
+    $verdict.criteria.sequence_finding_emitted = ((& $count { $_.source -eq "sequence-rules" }) -gt 0)
+    if ($ExpectNegative) {
+        $unexpected = (& $count { $_.framework -in @("cdp", "playwright") -or $_.source -eq "handles" })
+        $verdict.criteria.negative_control_clean = ($unexpected -eq 0)
     }
     $bySource = $records | Group-Object source | Sort-Object Name
     $byRole = $records | Group-Object role | Sort-Object Name
@@ -152,12 +207,22 @@ try {
     $summary.Add("")
     $summary.Add("See the adjacent console and Volatility logs for plugin diagnostics. A Windows memory run was attempted; assess the recovered protocol evidence before making any support claim.")
     $summary | Set-Content -Path (Join-Path $RunDir "SUMMARY.md") -Encoding utf8
+    $verdict.completed = $true
     Write-Host "Run artifacts written to $RunDir"
 } catch {
     $exitCode = 1
+    $verdict.failed_criterion = $currentCriterion
+    $verdict.error = "$_"
     Write-Error $_
-    "ERROR: $_" | Add-Content -Path $ConsoleLog -ErrorAction SilentlyContinue
+    "ERROR: $_ (criterion: $currentCriterion)" | Add-Content -Path $ConsoleLog -ErrorAction SilentlyContinue
 } finally {
+    # verdict.json exists either way — success, failure, or a named criterion.
+    try {
+        $verdict | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $RunDir "verdict.json") -Encoding utf8
+        Write-Host "verdict.json written (completed=$($verdict.completed); failed_criterion=$($verdict.failed_criterion))"
+    } catch {
+        Write-Warning "could not write verdict.json: $_"
+    }
     if ($agentJob -and $agentJob.State -eq "Running") { Stop-Job $agentJob -ErrorAction SilentlyContinue }
     if ($agentJob) { Remove-Job $agentJob -Force -ErrorAction SilentlyContinue }
     if ($canaryProcess -and -not $canaryProcess.HasExited) { Stop-Process -Id $canaryProcess.Id -Force -ErrorAction SilentlyContinue }

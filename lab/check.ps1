@@ -2,10 +2,29 @@
 param(
     [string]$Python = "python",
     [int]$CanaryPort = 8765,
-    [switch]$AllowColdSymbols
+    [switch]$AllowColdSymbols,
+    [switch]$SelfCheck
 )
 $ErrorActionPreference = "Stop"
 $failures = [System.Collections.Generic.List[string]]::new()
+
+if ($SelfCheck) {
+    # Prove the adapter still loads WITHOUT an image: import volatility3,
+    # call ControlPlane.get_requirements(), instantiate the config.
+    $selfCheckScript = Join-Path (Split-Path $PSScriptRoot -Parent) "tools\adapter_self_check.py"
+    $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
+    if (-not $pythonCommand) {
+        Write-Error "SELF-CHECK FAILED: Python executable '$Python' was not found."
+        exit 1
+    }
+    & $pythonCommand.Source $selfCheckScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "SELF-CHECK FAILED: the Glasshouse adapter does not load without an image."
+        exit 1
+    }
+    Write-Host "Self-check passed."
+    exit 0
+}
 
 $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
 if (-not $pythonCommand) {

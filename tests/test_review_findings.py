@@ -124,15 +124,18 @@ def test_bare_tcp_listener_is_reported_as_debug_listener(monkeypatch):
     volatility3.plugins.__path__.append(str(ROOT / "plugins"))
     from volatility3.plugins.glasshouse import controlplane
 
-    class Listener:  # TcpL: no State, no RemotePort
+    class Listener:  # TcpL: Port member only — no State, no RemotePort, no LocalPort
         def __init__(self, pid, port):
-            self.pid, self.LocalPort = pid, port
+            self.pid, self.Port = pid, port
 
         def get_owner_pid(self):
             return self.pid
 
         def get_local_address(self):
-            return "127.0.0.1"
+            raise AttributeError("AddrInfo")
+
+        def dual_stack_sockets(self):
+            yield "v4", "127.0.0.1", "*"
 
     class Endpoint(Listener):  # TcpE inherits from the listener class
         pass
@@ -145,6 +148,11 @@ def test_bare_tcp_listener_is_reported_as_debug_listener(monkeypatch):
     rows = controlplane.ControlPlane._network_actions(
         plugin, {10: ("chrome.exe", "chrome.exe --remote-debugging-port=9333")}, {})
     assert [r[2].method for r in rows] == ["TCP.debug_listener"]
+    # A bare kernel-proven listener on a declared debug port must score like
+    # an endpoint listener (0.7), not fall to the no_debug_port_flag guess.
+    row = rows[0][2]
+    assert row.confidence == 0.7
+    assert "no_debug_port_flag" not in row.flags
 
 
 # --------------------------------------------------------------------------- rules

@@ -33,3 +33,25 @@ def test_timesketch_message_is_sanitised():
               "target": "", "risk": "medium", "time": 0, "detail": ""}
     fields = controlplane.timesketch_fields(record)
     assert "\x1b" not in fields["message"]
+
+
+def test_timesketch_time_field_never_raises():
+    for weird in ("1765200000123", 1e308, float("nan"), object(), True, [1], {"t": 1}):
+        record = {"pid": 1, "process": "a.exe", "action": "type", "method": "Input.insertText",
+                  "target": "", "risk": "low", "time": weird}
+        fields = controlplane.timesketch_fields(record)  # must not raise
+        assert "message" in fields and "timestamp_desc" in fields
+
+
+def test_timesketch_accepts_string_epoch():
+    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
+                                            "method": "y", "target": "", "risk": "low",
+                                            "time": "1765200000123"})
+    assert fields.get("datetime") == "2025-12-08T13:20:00.123000+00:00"
+
+
+def test_timesketch_rejects_out_of_range_epoch_without_datetime():
+    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
+                                            "method": "y", "target": "", "risk": "low",
+                                            "time": 1e308})
+    assert "datetime" not in fields

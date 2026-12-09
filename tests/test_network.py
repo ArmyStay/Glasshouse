@@ -12,17 +12,29 @@ from glasshouse.parsers.scan import Hit
 
 
 class FakeListener:
+    """Models the real TcpL object: members are Port/LocalAddr/InetAF/Owner.
+
+    A bare _TCP_LISTENER has NO LocalPort, NO State, and NO AddrInfo (see the
+    volatility3 netscan symbol tables), and its get_local_address() raises on
+    the missing AddrInfo — the member-name mismatch is exactly how real bare
+    listeners used to be dropped silently.
+    """
+
     def __init__(self, pid, port):
-        self.pid, self.LocalPort = pid, port
+        self.pid, self.Port = pid, port
     def get_owner_pid(self): return self.pid
-    def get_local_address(self): return "127.0.0.1"
+    def get_local_address(self): raise AttributeError("AddrInfo")
+    def dual_stack_sockets(self): yield "v4", "127.0.0.1", "*"
 
 
 class FakeEndpoint(FakeListener):
+    """Models the real TcpE object: LocalPort/RemotePort/State + AddrInfo."""
+
     def __init__(self, pid, port, remote_port, state="ESTABLISHED"):
         super().__init__(pid, port)
-        self.RemotePort = remote_port
+        self.LocalPort, self.RemotePort = port, remote_port
         self.State = SimpleNamespace(description=state)
+    def get_local_address(self): return "127.0.0.1"
     def get_remote_address(self): return "127.0.0.1"
 
 
@@ -118,3 +130,21 @@ def test_loopback_variants_are_all_recognised_as_debug_clients(monkeypatch):
         clients = [row for row in rows if row[2].method == "TCP.debug_client" and row[0] == 11]
         assert len(clients) == 1, remote
         assert "non_loopback_debug_target" not in clients[0][2].flags
+
+
+def test_bare_listener_real_member_shape_matches_expected_ports(monkeypatch):
+    # Regression: bare TcpL objects expose Port, not LocalPort. Reading
+    # LocalPort raised AttributeError on every real bare listener and the
+    # malformed-object counter silently dropped them ("never matched").
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *a: "t")
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *a: iter([FakeListener(10, 9333)]))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "k"}, config_path="p")
+    browser = {10: ("chrome.exe", "chrome.exe --remote-debugging-port=9333")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, browser)
+    assert [r[2].method for r in rows] == ["TCP.debug_listener"]
+    row = rows[0][2]
+    assert row.confidence == 0.7
+    assert "no_debug_port_flag" not in row.flags
+    assert row.target == "127.0.0.1:9333"  # recovered via the listener address fallback

@@ -4,12 +4,29 @@ This is the complete to-do list. Each step is one action. Do them in order.
 Everything here is work that only a person on a Windows machine (and with an
 email account) can do.
 
-**Where the project stands today:** the tool is written and has 107 automated
-tests, but it has **never been run on a real Windows memory image**. Until you
-complete Phase 2–4, nobody can claim it works on Windows. That is the single
-most important thing on this list.
+**Where the project stands today:** the tool is written and has 115 automated
+tests, but it has **never been run on a real Windows memory image**. The
+memory sample is a **required submission artifact** — without it the entry is
+incomplete no matter how good the code is. Seven rounds of review fixed
+bugs, but added surface without adding a single observed hit from real RAM.
+That is the wrong slope.
 
-**Deadline:** 31 December 2026 — but plan to submit around **21–24 December**,
+**THE PLAN — read this before touching anything:**
+
+1. **Features are frozen.** No new capability until the first Windows run
+   lands. Every PR from here is validation-only.
+2. **Run the lab THIS WEEK** (not 28 December): `lab/check.ps1`, then
+   `lab/spike.ps1` (positive run), then the negative run (Phase 4).
+3. **Fix whatever the first run breaks.** It will break something — that is
+   exactly why it must happen now and not on the 28th.
+4. **Only after that**, one feature PR if the calendar still allows.
+
+The go/no-go is concrete: if the first run recovers a Playwright fill and a
+`Storage.getCookies` from the Windows core, you have a submission. If it
+recovers **nothing**, you need three weeks of parser work — not three weeks
+of new features — and you would rather learn that this week.
+
+**Deadline:** 31 December 2026 — plan to submit around **21–24 December**,
 not on the last day.
 
 **Need to explain the project to someone?** Read `docs/EXPLAINER.md` first. It
@@ -57,6 +74,7 @@ explains everything in plain language.
 7. [ ] Run the preflight script and fix **every** problem it reports (do not
    skip any):
    ```powershell
+   .\lab\check.ps1 -SelfCheck   # proves the adapter loads, no image needed
    .\lab\check.ps1
    ```
    These PowerShell scripts have never been run on a real Windows host
@@ -66,7 +84,7 @@ explains everything in plain language.
    Check the host firewall allows **only** this disposable lab traffic. Never
    expose that server to a real network.
 
-## Phase 2 — Do the first test run
+## Phase 2 — Do the first test run (THIS WEEK, not 28 Dec)
 
 1. [ ] From the repository root on the **host**, run:
    ```powershell
@@ -78,25 +96,39 @@ explains everything in plain language.
    to run things inside the VM; it is not saved).
 3. [ ] Wait. The script starts a test agent in the VM, lets it drive a
    browser on the canary page, then dumps the VM's memory. It writes
-   everything into `results\run-<timestamp>\`.
+   everything into `results\run-<timestamp>\` — including `verdict.json`,
+   which is written **even if the run fails** and names the criterion that
+   stopped it.
 
 ## Phase 3 — Check the results (this is the important part)
+
+0. [ ] **Go/no-go, decided this week.** If you recover a Playwright fill
+   (typed input row) and a `Storage.getCookies` row from the Windows core →
+   you have a submission: continue to Phase 4–6. If you recover **nothing**
+   → stop adding anything else and budget ~3 weeks of **parser** work; write
+   down which of the four zero-hit reasons (a–d, step 6) it was and fix
+   THAT. Either outcome is fine to learn now; neither is fine to learn on
+   28 December.
 
 1. [ ] Check the dump happened: `windows-info.log` and `windows-pslist.log`
    exist and look sane, and you can see both a `python.exe` (the agent) and a
    `chrome.exe`/`msedge.exe` (the browser) in the process list.
-2. [ ] Open `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and
+2. [ ] Read `verdict.json` first: its booleans say exactly which acceptance
+   criteria this run met (driver classified, Playwright/CDP recovered, cookie
+   read, handle transport, listeners, sequence finding). Then fill in
+   `docs/RUN_REPORT_TEMPLATE.md` and send it back.
+3. [ ] Open `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and
    `glasshouse.jsonl`. You should see the demo actions recovered: the page
    navigation, the typing (shown as `[REDACTED:typed-input len=…]`, never the
    real text), a cookie read, and the canary marker from the page.
    - Remember: a process name, or a network listener, or a page effect alone
      is **not** proof. The proof is the recovered protocol messages.
-3. [ ] **Check the controller was found by evidence, not by name.** The agent
+4. [ ] **Check the controller was found by evidence, not by name.** The agent
    runs unlabelled (no special command line). In `glasshouse.jsonl`, the
    agent's process should show evidence like `child_browser_debug_transport`
    or `child_marker:…` — i.e. "this process launched a browser with a debug
    pipe". If it is only found because of its file name, something is wrong.
-4. [ ] **Check the handle rows** (source `handles`, methods
+5. [ ] **Check the handle rows** (source `handles`, methods
    `HANDLE.shared_file_object` / `HANDLE.shared_pipe_name` /
    `HANDLE.debug_pipe`). You want a row like
    *PID 4412 holds handle 0x1c … same pipe object … chrome.exe PID 6104
@@ -104,24 +136,24 @@ explains everything in plain language.
    shared the debug pipe. (A shared anonymous pipe can also be a
    output-capture pipe; each row says which claim it is making. This feature
    has never been tested on a real image before — this run is its first test.)
-5. [ ] **Verify the canary (optional but recommended):** the run used
+6. [ ] **Verify the canary (optional but recommended):** the run used
    `--canary-file`. Check `canary.match` rows in the JSONL: they show only
    salted digests and offsets, never the canary text. Anyone with the canary
    file can verify the digests offline. (If you ever make your own canary, it
    must be random/long — a guessable word could be brute-forced from the
    published digests. Forms under 8 characters are dropped with a warning.)
-6. [ ] **Compare with what the demo actually did.** The guest agent's log
+7. [ ] **Compare with what the demo actually did.** The guest agent's log
    lists the actions it performed. Make a small table: expected vs recovered.
    Write down anything missing and anything extra. If there are **zero** hits,
    find out which reason it was: (a) no candidate messages found,
    (b) candidates found but rejected, (c) the process was not selected for
    scanning, or (d) memory/symbols could not be read. Each is different, and
    "zero hits" never proves the activity did not happen.
-7. [ ] **Keep everything private.** The memory dump contains everything that
+8. [ ] **Keep everything private.** The memory dump contains everything that
    was in the VM's RAM. Keep `results\run-…\` and `mem.elf` access-controlled.
    Never commit them, never upload them to a public issue/PR, never put real
    passwords or personal data in the demo.
-8. [ ] **If it worked: do it again** from the clean snapshot (at least one
+9. [ ] **If it worked: do it again** from the clean snapshot (at least one
    repeat run). Write a short lab note: Windows build, tool versions, the
    exact commands, the image SHA-256, date/time zone, whether symbols
    worked, and your expected-vs-recovered table.
@@ -176,7 +208,10 @@ Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
    spare time for problems (rejected attachment, transfer issue, questions).
    Do not wait for the 31st.
 
-## Phase 7 — Only if time remains (nice-to-haves, in priority order)
+## Phase 7 — Only after the first run lands, and only if time remains
+
+Features are frozen until Phase 2–4 are done. After that, at most **one**
+feature PR if the calendar allows. In priority order:
 
 1. [ ] **Ground-truth benchmark:** keep the positive run (Phase 2/3) and the
    negative run (Phase 4); write expected-vs-recovered for both, including
@@ -197,8 +232,8 @@ Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
 | Dates | Do |
 |---|---|
 | Now | Phase 0 (email + rules + machine check) |
-| Next 2–3 days | Phase 1–2 (lab + first run), fix what breaks |
-| Then 2–3 days | Phase 3–4 (assess + negative run), repeat runs |
+| **This week** | Phase 1–2 (lab + first run), fix what breaks — features frozen |
+| **This week** | Phase 3–4 (go/no-go + negative run), repeat runs |
 | 16–20 Dec | Phase 5–6 (package + write-up + peer review) |
 | 21–24 Dec | Send the submission |
 | 25–30 Dec | Spare time only |

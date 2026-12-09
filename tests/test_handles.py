@@ -152,3 +152,55 @@ def test_handle_transport_rows_shape():
     assert row["framework"] == "kernel" and row["role_evidence"] == ["shared_debug_transport_handle"]
     assert "handle=0x1c" in row["target"] and "handle=0x2b4" in row["target"]
     assert row["risk"] == "medium" and row["confidence"] == 0.8
+
+
+def test_handle_transport_rows_survive_malformed_matches():
+    empty = SimpleNamespace(kind="shared_pipe_name", detail="d", refs=[],
+                            flags=["shared_pipe_name"], confidence=0.6)
+    broken = object()  # no refs attribute at all
+    rows = controlplane.handle_transport_rows([empty, broken], {})
+    assert rows == []  # skipped with a warning, never a run-killing IndexError
+
+
+def test_annotate_hit_survives_unexpected_action_shapes():
+    hit = SimpleNamespace(region=SimpleNamespace(path="page.html", protection="rwx"),
+                          action=object())  # no add_flag, no confidence
+    controlplane.ControlPlane._annotate_hit(hit)  # must not raise
+    ok = SimpleNamespace(region=SimpleNamespace(path="", protection=""),
+                         action=SimpleNamespace(confidence=1.0,
+                                                add_flag=lambda *a, **k: None))
+    controlplane.ControlPlane._annotate_hit(ok)  # normal path still fine
+
+
+def test_read_handles_time_box_stops_a_pathological_table(monkeypatch):
+    def _infinite():
+        while True:
+            yield _FakeEntry(0x10, 0xFFFF1000, "File", r"\Device\NamedPipe\x")
+
+    monkeypatch.setattr(controlplane.win_handles.Handles, "get_type_map",
+                        classmethod(lambda cls, context, kernel_module_name: {}))
+    monkeypatch.setattr(controlplane.win_handles.Handles, "find_cookie",
+                        classmethod(lambda cls, context, kernel_module_name: None))
+    monkeypatch.setattr(controlplane.win_handles.Handles, "handles",
+                        classmethod(lambda cls, context, kernel_module_name, handle_table: _infinite()))
+    plugin = SimpleNamespace(context=SimpleNamespace(), config={"kernel": "nt"})
+    rows = controlplane.ControlPlane._read_handles(plugin, SimpleNamespace(ObjectTable=object()),
+                                                  4412, time_budget=0)
+    assert rows == []  # the wall-clock budget stopped the walk; the run continues
+
+
+def test_transport_walk_rows_skip_unrelated_processes():
+    proc = object()
+    rows = [
+        (proc, 10, "chrome.exe", "chrome.exe --remote-debugging-pipe", 7),
+        (proc, 7, "evil.exe", "", None),
+        (proc, 3, "svchost.exe", "", None),
+        (proc, 5, "node.exe", "", None),
+    ]
+    by_pid = {row[1]: row for row in rows}
+    children = {7: [("chrome.exe", "chrome.exe --remote-debugging-pipe")]}
+    picked = {row[1] for row in
+              controlplane.ControlPlane._transport_walk_rows(rows, by_pid, children, "auto")}
+    # browser, its parent, and a runtime-shaped process are worth walking;
+    # an unrelated service is not (a real dump has hundreds of those).
+    assert picked == {10, 7, 5}
