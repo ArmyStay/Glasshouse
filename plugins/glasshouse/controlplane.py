@@ -10,7 +10,7 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.renderers import format_hints
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
-from volatility3.plugins.windows import cmdline, netscan, pslist, psscan, vadinfo
+from volatility3.plugins.windows import cmdline, handles as win_handles, netscan, pslist, psscan, vadinfo
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
@@ -18,6 +18,8 @@ from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Regi
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
+from volatility3.plugins.glasshouse.parsers.transport import HandleRef, TransportMatch, match_transports
+from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, image_from_command
 from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
 from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
@@ -34,6 +36,32 @@ def aggregate_hits(hits, all_hits=False):
             counts[key] = [hit, 0]
         counts[key][1] += 1
     return list(counts.values())
+
+
+#: Per-process handle-table entries walked before evidence is capped.
+HANDLE_ENTRY_CAP = 8192
+
+
+def handle_transport_rows(matches, names):
+    """Build evidence rows from transport matches (pure, testable)."""
+    rows = []
+    for match in matches:
+        refs = match.refs
+        anchor = next((ref for ref in refs if ref.pid not in ()), refs[0])
+        detail = match.detail
+        rows.append({
+            "pid": anchor.pid, "process": names.get(anchor.pid, "unknown.exe"),
+            "role": "transport", "role_evidence": list(match.flags), "time": None,
+            "framework": "kernel", "action": "debug_transport",
+            "method": "HANDLE." + match.kind,
+            "target": "; ".join(f"pid={ref.pid}:handle={ref.handle:#x}:object={ref.object_address:#x}" for ref in refs),
+            "detail": detail,
+            "risk": "medium" if "shared_debug_transport_handle" in match.flags else "low",
+            "flags": list(match.flags), "count": 1, "offset": None,
+            "session": "", "message_id": None, "source": "handles",
+            "outcome": None, "confidence": match.confidence,
+        })
+    return rows
 
 
 def _is_loopback(address) -> bool:
@@ -142,13 +170,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if parent_pid is not None:
                 children.setdefault(parent_pid, []).append((name, command))
 
+        handle_matches, kernel_signals = self._resolve_transports(process_rows)
+        self._transport_matches = handle_matches
+        self._transport_names = {pid: row[2] for pid, row in by_pid.items()}
         for proc, pid, name, command, parent_pid in process_rows:
             if pid_filter(proc):
                 continue
             parent = by_pid.get(parent_pid)
             parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
             child_signals = derive_child_signals(children.get(pid, []))
-            classification = classify_process(name, command, scope, parent_name, parent_command, child_signals=child_signals)
+            classification = classify_process(name, command, scope, parent_name, parent_command,
+                                              child_signals=child_signals,
+                                              kernel_signals=kernel_signals.get(pid, []))
             if classification.selected:
                 evidence = list(classification.evidence)
                 if pid in psscan_only_pids:
@@ -288,6 +321,84 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         protection = (region.protection or "").upper()
         if "EXECUTE" in protection and "WRITE" in protection:
             action.add_flag("rwx_region", Risk.MEDIUM)
+
+    def _read_handles(self, proc, pid):
+        """Walk one process handle table into transport.HandleRef rows.
+
+        Real kernel-object work: handle table -> _HANDLE_TABLE_ENTRY ->
+        _OBJECT_HEADER -> object body address and name.  The body address is
+        what proves two processes share one pipe object.
+        """
+        rows = []
+        try:
+            object_table = proc.ObjectTable
+        except Exception:
+            return rows
+        kernel_name = self.config["kernel"]
+        try:
+            type_map = win_handles.Handles.get_type_map(self.context, kernel_name)
+            cookie = win_handles.Handles.find_cookie(self.context, kernel_name)
+        except Exception as exc:
+            vollog.warning("Glasshouse PID %d handle walk skipped: type map unavailable (%s)", pid, type(exc).__name__)
+            return rows
+        truncated = False
+        try:
+            for entry in win_handles.Handles.handles(self.context, kernel_name, object_table):
+                if len(rows) >= HANDLE_ENTRY_CAP:
+                    truncated = True
+                    break
+                try:
+                    obj_type = entry.get_object_type(type_map, cookie)
+                    if not obj_type:
+                        continue
+                    obj_name = ""
+                    if obj_type == "File":
+                        try:
+                            obj_name = str(entry.Body.cast("_FILE_OBJECT").file_name_with_device() or "")
+                        except Exception:
+                            obj_name = ""
+                    if not obj_name:
+                        try:
+                            obj_name = str(entry.NameInfo.Name.String or "")
+                        except Exception:
+                            obj_name = ""
+                    rows.append(HandleRef(pid, int(entry.HandleValue), int(entry.Body.vol.offset),
+                                          str(obj_type), obj_name))
+                except Exception:
+                    continue
+        except Exception as exc:
+            vollog.warning("Glasshouse PID %d handle table walk failed (%s); transport evidence incomplete",
+                           pid, type(exc).__name__)
+        if truncated:
+            vollog.warning("Glasshouse PID %d handle table truncated at %d entries; transport evidence incomplete",
+                           pid, HANDLE_ENTRY_CAP)
+        return rows
+
+    def _resolve_transports(self, process_rows):
+        """Match handle tables across processes into debug-transport evidence.
+
+        Returns (matches, signals_by_pid); the match rows carry the
+        handle-level claim ('PID 4412 holds handle 0x1c to the browser's
+        debug pipe') that netscan's port-level view cannot.
+        """
+        holds, names, browser_like, pipe_pids = {}, {}, set(), set()
+        for proc, pid, name, command, _parent in process_rows:
+            names[pid] = name
+            cmd_image = image_from_command(command)
+            if name in BROWSER_NAMES or cmd_image in BROWSER_NAMES:
+                browser_like.add(pid)
+            if "--remote-debugging-pipe" in (command or "").lower():
+                pipe_pids.add(pid)
+            holds[pid] = self._read_handles(proc, pid)
+        matches = match_transports(holds, browser_like, names, pipe_pids)
+        signals = {}
+        for match in matches:
+            for ref in match.refs:
+                bucket = signals.setdefault(ref.pid, [])
+                for flag in match.flags:
+                    if flag not in bucket:
+                        bucket.append(flag)
+        return matches, signals
 
     def _scan_process(self, proc, pid, process_name):
         try:
@@ -514,6 +625,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         stats_totals["rejected_candidates"].get(parser_name, 0),
                         stats_totals["hits_by_parser"].get(parser_name, 0), parser_exceptions,
                     )
+            for record in handle_transport_rows(getattr(self, "_transport_matches", []),
+                                                getattr(self, "_transport_names", {})):
+                all_records.append(record)
             if not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,
@@ -550,6 +664,6 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             for index, row in enumerate(all_records):
                 yield (0, (row["pid"], row["process"], row["role"], ",".join(row.get("role_evidence", [])),
                            row["time"] if row["time"] is not None else renderers.NotApplicableValue(), row["framework"], row["action"], row["method"],
-                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], renderers.NotApplicableValue() if row["source"] == "netscan" else format_hints.Hex(row["offset"])))
+                           row["target"][:256], row["detail"][:512], row["risk"], ",".join(row["flags"]), row["count"], renderers.NotApplicableValue() if row["offset"] is None else format_hints.Hex(row["offset"])))
                 if self._progress_callback: self._progress_callback(int((index + 1) * 100 / max(1, len(all_records))), "Scanning browser control-plane artifacts")
         return renderers.TreeGrid(columns, generate())

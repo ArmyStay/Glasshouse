@@ -94,7 +94,10 @@ asks for a negative capture next to the positive one (`HUMAN_TASKS.md`).
 - **Attributes** the controller by evidence: process relationships (a child
   browser on `--remote-debugging-pipe`, a child carrying framework markers),
   debug listeners and their clients from `netscan`, script `file:line` from
-  Playwright metadata — never by process name alone.
+  Playwright metadata — never by process name alone.  The kernel handle
+  table (`windows.handles` work, in-plugin) resolves the transport itself:
+  *process 4412 holds handle 0x1c to the same pipe object as chrome.exe
+  handle 0x2b4* — object-manager proof, not a port guess.
 - **Pairs attempts with outcomes.** A recovered command proves an attempt;
   the recovered response (`result`/`error`) says how it ended. A denied
   `Storage.getCookies` is reported as an attempt, not as a successful read.
@@ -121,6 +124,17 @@ The local demo (`demo/`, `lab/spike.ps1`) drives a real browser through the
 same flows and captures a disposable VM memory image end-to-end; the sample
 workflow is written down step by step in `HUMAN_TASKS.md`. The JSONL output
 is SIEM-ready; the table output is readable as-is.
+
+## Getting the sample
+
+Stated before anyone asks: the demo memory sample (VirtualBox ELF core, a
+few GB compressed) ships as a password-protected archive over a **private
+link restricted to the judges**, with the **SHA-256 quoted in the submission
+email** and repeated in `SUMMARY.md` inside the archive; the password travels
+in a separate message, and SFTP or post is available on request.  The full
+plan — what ships, the hash workflow, sanitisation checklist, and retention —
+is `docs/SAMPLE_DELIVERY.md`.  The image contains unrelated guest memory and
+is never publicly hosted.
 
 ## What this does not prove
 
@@ -150,6 +164,11 @@ evidence-finding, not verdict-finding.
   `triage_only_not_evidence` and never stands as proof of an action.
 - Attribution is evidence-weighted, not certain: a compromised legitimate
   driver is indistinguishable in the protocol stream from a malicious one.
+- The handle walk resolves shared pipe objects and debug-shaped pipe names;
+  mapping a socket *handle* to its port needs AFD internals and is not
+  attempted (TCP transports stay `netscan`'s evidence), and a shared
+  anonymous pipe can also be a stdio capture harness — the detail string
+  says which claim is being made.
 
 ## Why it should win
 

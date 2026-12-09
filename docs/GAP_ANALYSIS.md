@@ -72,6 +72,7 @@ Browser control-plane forensics for Volatility 3 (Windows images).
 - Exports JSON/JSONL so the timeline can go into a SIEM or be read by another tool.
 
 **Plugin B — `windows.glasshouse.AgentContext` (stretch, only if time allows)**
+- **CUT (decision, 9 Dec 2026):** no second plugin. Process-list variants and second plugins add breadth, not depth; effort goes into depth in Plugin A (kernel handle-walk transport resolution, response pairing, provenance).
 - Recovers the agent's own context around those actions: task prompt, tool-call JSON,
   accessibility-tree/DOM snapshots the agent consumed.
 - Flags instruction-shaped text sitting in untrusted page content shortly before a sensitive
