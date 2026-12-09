@@ -244,6 +244,7 @@ feature PR if the calendar allows. In priority order:
 - Never claim something works on Windows before a real Windows run says so.
 - Never present a listener, a process name, or a page effect as proof of an
   action — only recovered protocol messages are proof.
-- Keep redaction on. `--no-redact` is for isolated labs only.
+- Keep redaction on. `--no-redact` is for isolated labs only and refuses to
+  run without `--confirm-no-redact`.
 - A "nothing found" result is honest output, not a failure — say what was
   scanned and what could not be read.

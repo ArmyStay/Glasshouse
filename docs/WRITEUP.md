@@ -169,7 +169,8 @@ evidence-finding, not verdict-finding.
   Timing reconstruction is best-effort: wall-clock times come only from
   records that carried them.
 - Redaction is on by default and can hide analyst-relevant context;
-  `--no-redact` exists for isolated labs and is dangerous elsewhere.
+  `--no-redact` is dangerous outside isolated labs and refuses to run
+  without an explicit `--confirm-no-redact` companion flag.
 - The CDP method table is generated from the protocol definition at a pinned
   revision; methods newer than that revision are rejected until the table is
   regenerated (`tools/gen_cdp_protocol.py`).

@@ -148,3 +148,14 @@ def test_bare_listener_real_member_shape_matches_expected_ports(monkeypatch):
     assert row.confidence == 0.7
     assert "no_debug_port_flag" not in row.flags
     assert row.target == "127.0.0.1:9333"  # recovered via the listener address fallback
+
+
+def test_malformed_netscan_objects_are_counted_not_fatal(monkeypatch):
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *a: "t")
+    objs = [object(), FakeListener(5, 8080)]  # one unparseable, one valid
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *a: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "k"}, config_path="p")
+    rows = controlplane.ControlPlane._network_actions(plugin, {5: ("chrome.exe", "chrome.exe")}, {})
+    assert [r[2].method for r in rows] == ["TCP.debug_listener"]  # valid object still reported
