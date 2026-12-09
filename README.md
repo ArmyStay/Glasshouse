@@ -55,7 +55,7 @@ No image handy:
 
 ```bash
 py -m pip install -r requirements-dev.txt
-py -m pytest -q    # 127 tests, seconds, no image needed
+py -m pytest -q    # 130 tests, seconds, no image needed
 ```
 
 ## Coverage

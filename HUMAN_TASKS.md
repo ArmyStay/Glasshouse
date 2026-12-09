@@ -71,7 +71,7 @@ explains everything in plain language.
    py -m compileall -q plugins
    ```
    All tests must pass on the exact branch you are about to test.
-   Verified 9 December 2026: all 127 tests passed and plugin compilation
+   Verified 9 December 2026: all 130 tests passed and plugin compilation
    passed. This host needed the Hypothesis package installed from PyPI because
    its configured package index did not provide it.
 7. [ ] Run the preflight script and fix **every** problem it reports (do not
