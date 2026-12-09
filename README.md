@@ -1,6 +1,6 @@
 # Glasshouse
 
-Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP) and Playwright records into a shared action timeline.
+Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP), Playwright, and MCP tool-call records into a shared action timeline. **Read [the write-up](docs/WRITEUP.md) for the story, the before-and-after, and the ten-minute quickstart.**
 
 > **Prototype status:** protocol parsers and a synthetic-memory scanner are implemented. The adapter has been checked for discovery and CLI option registration against Volatility 3.28.2, but has not been run against a Windows memory image. Its optional `netscan` correlation is best-effort and depends on image/symbol support. A supplied report describes Linux process-memory experiments, but the raw dumps were not included and have not been independently rerun here; this is not Windows image validation. See [the validation notes](docs/VALIDATION_REAL_MEMORY.md) and [gap analysis](docs/GAP_ANALYSIS.md).
 
@@ -12,14 +12,16 @@ Glasshouse is a Volatility 3 plugin prototype for recovering browser automation 
 - Navigation, input, script evaluation, cookie/storage access, page reads, screenshots, interception, permissions, and related actions. Recovered responses are paired with their commands by (session, id), so a denied command is reported as an attempt, not a success.
 - Cautious sequence/co-occurrence rules for sensitive access followed by cross-site activity, with state kept per process and session. Timestamp- or message-id-based findings claim only that ordering; offset-only findings explicitly do not claim chronology. See [the rule's limits](docs/SEQUENCE_RULES.md).
 
-Secret redaction is enabled by default. All typed input (CDP or Playwright) is represented as a redacted marker and length, whatever the target field is called; known credential-shaped strings (including Stripe, Google OAuth and Basic-auth formats), sensitive key/value pairs in JSON/JS-object form, sensitive URL query and fragment values, and local directory paths are masked. Control characters (ESC/OSC sequences) recovered from memory are neutralised before output. Disabling redaction with `--no-redact` is dangerous and intended only for isolated, authorized lab analysis; it can expose credentials and private data in reports. Forensic output remains incomplete by nature: a memory scan can miss overwritten, compressed, fragmented, or non-JSON records (pages that cannot be read are reported as *unreadable*, not absent), and recovery does not by itself prove which human or agent initiated an action.
+Secret redaction is enabled by default. All typed input (CDP or Playwright) is represented as a redacted marker and length, whatever the target field is called; known credential-shaped strings (including Stripe, Google OAuth and Basic-auth formats), sensitive key/value pairs in JSON/JS-object form, sensitive URL query and fragment values, and local directory paths are masked. Control characters (ESC/OSC sequences) recovered from memory are neutralised before output. Disabling redaction with `--no-redact` is dangerous and intended only for isolated, authorized lab analysis; it can expose credentials and private data in reports. For lab verification without leaking canary plaintext, `--canary-file` locates planted canary content by salted hashes (reports carry digests and offsets only); `--yara-file` adds content triage that is explicitly labelled as triage signal, never protocol evidence. Forensic output remains incomplete by nature: a memory scan can miss overwritten, compressed, fragmented, or non-JSON records (pages that cannot be read are reported as *unreadable*, not absent), and recovery does not by itself prove which human or agent initiated an action.
 
 ## Repository layout
 
 ```text
 plugins/glasshouse/controlplane.py  Volatility 3 plugin
 plugins/glasshouse/parsers/         Framework-neutral parsers and scanner
+tools/gen_cdp_protocol.py           Regenerates the CDP method table from the official protocol definition
 tests/                              Synthetic parser/scanner tests
+docs/WRITEUP.md                     Contest write-up: story, before/after, negative control, limits
 ```
 
 ## Development checks
