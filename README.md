@@ -1,6 +1,6 @@
 # Glasshouse
 
-Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP), Playwright, and MCP tool-call records into a shared action timeline. **Read [the write-up](docs/WRITEUP.md) for the story, the before-and-after, and the ten-minute quickstart.**
+Glasshouse is a Volatility 3 plugin prototype for recovering browser automation control-plane traces from Windows memory. It normalizes Chrome DevTools Protocol (CDP), Playwright, and MCP tool-call records into a shared action timeline. **Read [the write-up](docs/WRITEUP.md) for the story, the before-and-after, and the ten-minute quickstart. New to the project or explaining it to someone? Start with [the plain-language explainer](docs/EXPLAINER.md).**
 
 > **Prototype status:** protocol parsers and a synthetic-memory scanner are implemented. The adapter has been checked for discovery and CLI option registration against Volatility 3.28.2, but has not been run against a Windows memory image. Its optional `netscan` correlation is best-effort and depends on image/symbol support. A supplied report describes Linux process-memory experiments, but the raw dumps were not included and have not been independently rerun here; this is not Windows image validation. See [the validation notes](docs/VALIDATION_REAL_MEMORY.md) and [gap analysis](docs/GAP_ANALYSIS.md).
 
