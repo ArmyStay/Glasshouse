@@ -55,3 +55,20 @@ def test_temp_profile_and_requested_controller_markers_are_detected():
     for marker in ("browser-use", "stagehand"):
         result = classify_process("python.exe", f"python run {marker}")
         assert result.role == "controller" and result.selected
+
+
+def test_gecko_and_webkit_automation_flags_are_identified():
+    # Identification only: we name the transport, we do not parse the protocol.
+    juggler = classify_process("firefox.exe", r"C:\ms-playwright\firefox\firefox.exe -juggler-pipe -no-remote")
+    assert "browser_debug_argument:juggler" in juggler.evidence
+    rdp = classify_process("firefox.exe", "firefox.exe -start-debugger-server 6022")
+    assert "browser_debug_argument:firefox-debugger-server" in rdp.evidence
+    marionette = classify_process("firefox.exe", "firefox.exe -marionette -headless")
+    assert "browser_debug_argument:firefox-marionette" in marionette.evidence
+    webkit = classify_process("minibrowser.exe", "MiniBrowser.exe --inspector-pipe")
+    assert "browser_debug_argument:webkit-inspector-pipe" in webkit.evidence
+    # these flags select the process as a debugging session, like the CDP flags do
+    assert rdp.selected and marionette.selected and webkit.selected
+    # and plain firefox browsing stays unparsed-but-identified
+    plain = classify_process("firefox.exe", "firefox.exe")
+    assert "browser_unparsed:firefox" in plain.evidence

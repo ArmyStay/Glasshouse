@@ -159,3 +159,18 @@ def test_malformed_netscan_objects_are_counted_not_fatal(monkeypatch):
     plugin = SimpleNamespace(context=object(), config={"kernel": "k"}, config_path="p")
     rows = controlplane.ControlPlane._network_actions(plugin, {5: ("chrome.exe", "chrome.exe")}, {})
     assert [r[2].method for r in rows] == ["TCP.debug_listener"]  # valid object still reported
+
+
+def test_firefox_debugger_server_port_correlates_listener(monkeypatch):
+    # Firefox's RDP flag is -start-debugger-server [port]; its listener must
+    # reach the same debug_listener scoring as a Chromium --remote-debugging-port.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *a: "t")
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *a: iter([FakeListener(10, 6022)]))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "k"}, config_path="p")
+    browser = {10: ("firefox.exe", "firefox.exe -start-debugger-server 6022")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, browser)
+    assert [r[2].method for r in rows] == ["TCP.debug_listener"]
+    row = rows[0][2]
+    assert row.confidence == 0.7 and "no_debug_port_flag" not in row.flags

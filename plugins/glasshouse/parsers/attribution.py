@@ -135,11 +135,23 @@ def classify_process(
 
     has_debug_port = "--remote-debugging-port" in lower
     has_debug_pipe = "--remote-debugging-pipe" in lower
-    has_debug_arg = has_debug_port or has_debug_pipe
+    # Gecko/WebKit automation transports: Playwright drives its Firefox build
+    # over Juggler (-juggler-pipe / -juggler=PORT) and its WebKit build over
+    # --inspector-pipe; stock Firefox uses -marionette (geckodriver) or
+    # -start-debugger-server [port] (RDP).  We identify these sessions —
+    # we do not parse their protocols.
+    gecko_debug_args = tuple(marker for needle, marker in (
+        ("juggler", "juggler"),
+        ("inspector-pipe", "webkit-inspector-pipe"),
+        ("marionette", "firefox-marionette"),
+        ("start-debugger-server", "firefox-debugger-server"),
+    ) if needle in lower)
+    has_debug_arg = has_debug_port or has_debug_pipe or bool(gecko_debug_args)
     if has_debug_port:
         evidence.extend(("remote_debugging_argument", "debug_port_transport"))
     if has_debug_pipe:
         evidence.extend(("remote_debugging_argument", "debug_pipe_transport"))
+    evidence.extend("browser_debug_argument:" + marker for marker in gecko_debug_args)
     markers = _markers(lower)
     evidence.extend("commandline_marker:" + marker for marker in markers)
 
