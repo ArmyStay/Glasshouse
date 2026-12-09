@@ -53,7 +53,7 @@ python -m pytest -q    # 127 tests, seconds, no image needed
 
 **Implemented but unvalidated on real RAM:** VAD walk, private/shared filtering, netscan correlation.
 
-**Not covered:** Firefox/Gecko automation, socket-handle→port mapping, recovering overwritten or paged-out bytes (reported unreadable, never "absent"), proving which human acted.
+**Not covered:** Firefox/Gecko/WebKit protocol *carving* — those sessions are identified (`-juggler-pipe`, `-marionette`, `-start-debugger-server` flags, their listeners, and handle-name hints) but their messages are not parsed; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
 
 The tool finds evidence, not verdicts. A recovered message proves an attempt; the recovered response says how it ended.
 
