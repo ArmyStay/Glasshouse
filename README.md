@@ -9,6 +9,7 @@ Glasshouse is a Volatility 3 plugin prototype for recovering browser automation 
 - Browser-driving clients and browser processes, with a default bias toward private process memory.
 - CDP commands/events and Playwright API records that survive in process heaps, including UTF-16LE (.NET/Java/PowerShell) heaps, unicode-escaped keys, and messages smuggled inside `Target.sendMessageToTarget` payloads.
 - MCP tool-call records (`tools/call`) recovered from agent memory — which click was the agent's — correlated with the Playwright/CDP actions that executed them.
+- Kernel handle-table evidence: shared pipe objects and debug-pipe handles (`windows.handles` work) resolve the debug transport itself — "PID 4412 holds handle 0x1c to the browser's debug pipe" — complementing netscan's port-level view.
 - Navigation, input, script evaluation, cookie/storage access, page reads, screenshots, interception, permissions, and related actions. Recovered responses are paired with their commands by (session, id), so a denied command is reported as an attempt, not a success.
 - Cautious sequence/co-occurrence rules for sensitive access followed by cross-site activity, with state kept per process and session. Timestamp- or message-id-based findings claim only that ordering; offset-only findings explicitly do not claim chronology. See [the rule's limits](docs/SEQUENCE_RULES.md).
 

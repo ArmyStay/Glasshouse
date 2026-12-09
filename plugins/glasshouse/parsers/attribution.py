@@ -101,6 +101,7 @@ def classify_process(
     parent_name: Optional[str] = None,
     parent_command: str = "",
     child_signals: Optional[List[str]] = None,
+    kernel_signals: Optional[List[str]] = None,
 ) -> ProcessClassification:
     """Return a transparent coarse role, selection, and parent/child evidence.
 
@@ -152,6 +153,11 @@ def classify_process(
     evidence.extend("parent_marker:" + marker for marker in parent_markers)
     child_signals = list(child_signals or ())
     evidence.extend(child_signals)
+    # Kernel handle evidence (shared pipe objects, debug-pipe handles) is as
+    # strong as a marked child: it is an object-manager fact, not a name.
+    kernel_signals = list(kernel_signals or ())
+    evidence.extend(kernel_signals)
+    kernel_selected = bool(kernel_signals)
     # "child_is_browser" alone is weak (shells launch browsers too); a debug
     # transport or controller marker in a child is strong, and a runtime
     # spawning anything browser-shaped is still worth scanning.
@@ -160,9 +166,9 @@ def classify_process(
 
     if is_browser:
         role = "browser"
-    elif is_runtime and (markers or parent_is_browser or child_signals):
+    elif is_runtime and (markers or parent_is_browser or child_signals or kernel_signals):
         role = "controller"
-    elif markers or has_debug_arg:
+    elif markers or has_debug_arg or kernel_signals:
         role = "uncertain"
     elif is_runtime:
         role = "runtime"
@@ -179,9 +185,9 @@ def classify_process(
     elif scope == "browsers":
         selected = role == "browser"
     elif scope == "controllers":
-        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected)) or parent_runtime_controller
+        selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected or kernel_selected)) or parent_runtime_controller
     else:
         selected = role in ("browser", "controller", "uncertain") and bool(
-            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected
+            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected or kernel_selected
         )
     return ProcessClassification(role, selected, evidence)

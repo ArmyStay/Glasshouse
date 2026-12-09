@@ -36,6 +36,16 @@ The script prompts for the guest account used by VirtualBox Guest Additions. It 
 - [ ] Compare recovered records against the known demo actions. Record missing actions and false positives; inspect whether the driver PID was scanned. If there are zero hits, use the diagnostics to distinguish “no candidate anchors,” “finder/parser rejected candidates,” “process not selected,” and “memory read/symbol failure.” A negative result does **not** prove the action never happened.
 - [ ] Keep the raw image and complete run directory private and access-controlled. The dump can contain unrelated guest memory. Do not commit it, upload it to a public issue/PR, or include real credentials, cookies, personal data, or private memory in a demo.
 - [ ] If recovery succeeds, rerun from a clean snapshot at least once. Preserve a short lab note with VM OS/build, Volatility/package version, browser/Playwright versions, plugin command/options, image SHA-256, run timestamp/time zone, symbol outcome, and expected-vs-recovered actions. Hashes and metadata are safe to share only after checking they reveal no sensitive host details.
+- [ ] Check the handle-level transport rows (`HANDLE.shared_file_object` / `HANDLE.shared_pipe_name` / `HANDLE.debug_pipe`, source `handles`). The controller row should name the shared pipe object and both handle values (for example `PID 4412 handle 0x1c … same pipe object … chrome.exe PID 6104 handle 0x2b4`). A shared anonymous pipe can also be a stdio capture harness — the row's wording says which claim is made. Remember the handle walk is unvalidated against a live image until this run.
+
+## Deliver the sample before anyone asks
+
+Follow `docs/SAMPLE_DELIVERY.md`. In short:
+
+- [ ] `Get-FileHash .\mem.elf -Algorithm SHA256` immediately after the dump; write `mem.elf.sha256`.
+- [ ] Compress (xz/7z), hash the archive too, and put both hashes in `SUMMARY.md`.
+- [ ] Upload to a private link restricted to the contest organiser; quote the archive SHA-256 in the submission email; send the archive password in a **separate** message. Offer SFTP/post on request. Never publicly host the image.
+- [ ] Run the sanitisation checklist in the delivery plan (dummy data only, generic guest names, no real cookies) before hashing.
 
 ## Improve the project so it stands out for useful reasons
 
