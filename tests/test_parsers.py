@@ -114,6 +114,22 @@ def test_truncated_json_and_deeply_nested_braces_do_not_crash():
     assert list(scanner.scan()) == []
 
 
+def test_nesting_depth_cap_is_deterministic_across_interpreters():
+    # CPython's JSON decoder raises RecursionError on deep nesting before 3.12
+    # and parses it fine from 3.12 on; scanner verdicts must not depend on the
+    # interpreter. Anything past the explicit depth cap is not a message.
+    def wrapped(depth):
+        return (b'{"id":5,"method":"Page.navigate","params":' + b'{"x":' * depth + b'0' +
+                b'}' * depth + b'}')
+
+    small = wrapped(8)
+    assert list(MemoryScanner(lambda o, n: small[o:o + n], [Region(0, len(small))]).scan()) != []
+    for depth in (65, 200, 1100):
+        blob = wrapped(depth)
+        assert list(MemoryScanner(lambda o, n: blob[o:o + n],
+                                  [Region(0, len(blob))]).scan()) == [], depth
+
+
 def test_json_anchor_with_wrong_shape_is_rejected():
     wrong_shape = b'{"id":3,"method":"Page.navigate","params":[]}'
     scanner = MemoryScanner(lambda o, n: wrong_shape[o:o+n], [Region(0, len(wrong_shape))])

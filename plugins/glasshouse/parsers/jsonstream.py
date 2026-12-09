@@ -35,6 +35,31 @@ Result = Tuple[int, int, Any]
 
 _BRACE_RE = re.compile(rb"\{")
 
+#: Maximum container nesting accepted in a recovered message.  Real protocol
+#: messages nest under ~10 levels; anything deeper is hostile or corrupt
+#: filler.  The cap makes rejection deterministic: the JSON decoder raises
+#: RecursionError on deep nesting on some CPython builds and parses it fine on
+#: others (3.12+), and scanner verdicts must not depend on the interpreter.
+MAX_DEPTH = 64
+
+
+def depth_ok(obj: Any, max_depth: int = MAX_DEPTH) -> bool:
+    """Iterative (stack-safe) container-depth check."""
+    stack = [(obj, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > max_depth:
+            return False
+        if isinstance(item, dict):
+            for value in item.values():
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+        elif isinstance(item, list):
+            for value in item:
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+    return True
+
 
 class JsonObjectFinder:
     """Locates the JSON object that contains a given byte offset.
@@ -153,12 +178,15 @@ class JsonObjectFinder:
                 return None
             try:
                 text = raw.decode("utf-8", "replace")
-                # No pre-decode depth pass: the decoder itself raises
-                # RecursionError on pathological nesting, and skipping the
-                # extra full-string walk halves recovery time.
                 obj, end_chars = _DECODER.raw_decode(text)
             except (ValueError, RecursionError):
                 # Truncated object, or not JSON at all.
+                self._bad.add(start)
+                return None
+            if not depth_ok(obj):
+                # Pathological nesting: not a protocol message.  Rejected by
+                # explicit cap so the verdict does not depend on whether the
+                # local decoder survived the recursion (3.12+ does).
                 self._bad.add(start)
                 return None
             cached = (end_chars, obj)
