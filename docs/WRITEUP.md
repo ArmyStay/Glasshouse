@@ -89,8 +89,7 @@ asks for a negative capture next to the positive one (`HUMAN_TASKS.md`).
   table, drift-tested).
 - **Normalises** everything into one timeline with per-hit provenance
   (offset, VAD region, private/file-backed, protection). Typed input and
-  secrets are redacted by default; canaries can be verified via **salted
-  hashes** (`--canary-file`) without the plaintext ever appearing in output.
+  secrets are redacted by default.
 - **Attributes** the controller by evidence: process relationships (a child
   browser on `--remote-debugging-pipe`, a child carrying framework markers),
   debug listeners and their clients from `netscan`, script `file:line` from
@@ -117,13 +116,20 @@ vol -f mem.elf windows.glasshouse.ControlPlane --jsonl out.jsonl
 A judge should see output in minutes without a memory image at hand:
 
 ```bash
-pytest -q            # 86 tests, under two seconds, no image needed
+pytest -q            # 100+ tests, under two seconds, no image needed
 ```
+
+Lab validation, not evidence: the spike can generate a high-entropy canary
+(`-CanaryFile`) and `--canary-file` proves scanner coverage over it via
+salted digests, without writing the plaintext anywhere.  YARA (`--yara-file`)
+is content triage only; for general YARA scanning Volatility's
+`windows.vadyarascan` already exists.
 
 The local demo (`demo/`, `lab/spike.ps1`) drives a real browser through the
 same flows and captures a disposable VM memory image end-to-end; the sample
 workflow is written down step by step in `HUMAN_TASKS.md`. The JSONL output
-is SIEM-ready; the table output is readable as-is.
+carries Timesketch-compatible `message`/`datetime`/`timestamp_desc` fields
+(the timeline imports directly); the table output is readable as-is.
 
 ## Getting the sample
 
@@ -162,6 +168,11 @@ evidence-finding, not verdict-finding.
   regenerated (`tools/gen_cdp_protocol.py`).
 - YARA integration is **content triage only** — a rule hit is labelled
   `triage_only_not_evidence` and never stands as proof of an action.
+- Canary matching is a lab-validation helper: the salt is published with the
+  report so anyone holding the canary file can verify digests offline — which
+  also means the canary must be **high-entropy** (the lab script generates
+  one); for a guessable phrase, offline dictionary attacks against the
+  published digests recover the plaintext even though it is never written.
 - Attribution is evidence-weighted, not certain: a compromised legitimate
   driver is indistinguishable in the protocol stream from a malicious one.
 - The handle walk resolves shared pipe objects and debug-shaped pipe names;

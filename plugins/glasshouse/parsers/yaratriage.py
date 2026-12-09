@@ -10,10 +10,15 @@ therefore treats YARA matches as **content triage only**:
   ``yara_content_corroborated`` flag (provenance, not a new finding),
 * nothing about candidate selection or risk scoring trusts a rule hit alone.
 
-Rule matching runs over the same process regions the scanner reads, in the
-spirit of Volatility's ``windows.vadyarascan``.  The ``yara`` package
-(yara-python) is only needed when ``--yara-file`` is used; tests inject a
-duck-typed matcher instead.
+This is a convenience wrapper over the same regions the scanner reads; for
+general-purpose scanning Volatility's ``windows.vadyarascan`` already exists
+and is the better tool.  Rule matching needs the ``yara`` package (yara-python)
+only when ``--yara-file`` is used; tests inject a duck-typed matcher instead.
+
+Chunk boundaries overlap so a match straddling one is not lost (matches up to
+``overlap`` bytes long), matches are deduplicated across chunks, each match()
+call gets a timeout, and failures are **counted** (:attr:`YaraTriage.errors`)
+— a failed or timed-out scan must never look like "no hits".
 """
 from __future__ import annotations
 
@@ -34,9 +39,11 @@ def _instance_offsets(match) -> Iterable[int]:
 class YaraTriage:
     """Duck-typed YARA triage over memory regions."""
 
-    def __init__(self, matcher, source_label: str = "yara") -> None:
+    def __init__(self, matcher, source_label: str = "yara", timeout: int = 30) -> None:
         self._matcher = matcher
         self.source_label = source_label
+        self.timeout = timeout
+        self.errors = 0
 
     @classmethod
     def from_file(cls, path: str) -> "YaraTriage":
@@ -58,8 +65,13 @@ class YaraTriage:
         """Return (offset, rule_name) triage hits inside one chunk."""
         hits: List[Tuple[int, str]] = []
         try:
-            matches = self._matcher.match(data=chunk)
+            try:
+                matches = self._matcher.match(data=chunk, timeout=self.timeout)
+            except TypeError:
+                # matchers without a timeout parameter
+                matches = self._matcher.match(data=chunk)
         except Exception:
+            self.errors += 1
             return hits
         for match in matches or ():
             rule = str(getattr(match, "rule", "unnamed"))
@@ -69,9 +81,15 @@ class YaraTriage:
         return hits
 
     def triage_regions(self, read, regions, chunk_size: int = 1 << 20,
-                       max_bytes: Optional[int] = None) -> List[Tuple[int, str, object]]:
-        """Triage regions; returns (offset, rule_name, region) tuples."""
+                       max_bytes: Optional[int] = None,
+                       overlap: int = 1 << 16) -> List[Tuple[int, str, object]]:
+        """Triage regions; returns (offset, rule_name, region) tuples.
+
+        Chunks overlap by ``overlap`` bytes so matches straddling a boundary
+        are found; duplicate (offset, rule) hits from the overlap are dropped.
+        """
         results: List[Tuple[int, str, object]] = []
+        seen: set = set()
         examined = 0
         for region in regions:
             position = region.start
@@ -93,6 +111,14 @@ class YaraTriage:
                     continue
                 examined += len(data)
                 for offset, rule in self.triage_chunk(data, position):
+                    if (offset, rule) in seen:
+                        continue
+                    seen.add((offset, rule))
                     results.append((offset, rule, region))
-                position += len(data)
+                if position + len(data) >= end:
+                    break
+                advance = len(data) - overlap
+                if advance <= 0:
+                    break
+                position += advance
         return results

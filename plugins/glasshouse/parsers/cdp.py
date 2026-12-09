@@ -165,8 +165,11 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
             kind, risk = Kind.OTHER, Risk.INFO
     target, detail = "", ""
     if method in ("Network.requestWillBeSent", "Network.responseReceived"):
-        req = params.get("request", {})
-        resp = params.get("response", {})
+        # Hostile or corrupt memory: these fields are not always objects.
+        req = params.get("request")
+        resp = params.get("response")
+        req = req if isinstance(req, dict) else {}
+        resp = resp if isinstance(resp, dict) else {}
         url = req.get("url") or resp.get("url") or ""
         target = redact_url(url) if redact else str(url)
         detail = str(req.get("method") or ("status=" + str(resp.get("status")) if resp else ""))
@@ -190,7 +193,8 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
         typed = params.get("text", params.get("unmodifiedText", ""))
         detail = f"[REDACTED:typed-input len={len(str(typed))}]" if redact and typed else str(typed)
     elif method.endswith("ExtraInfo"):
-        hdr = params.get("headers", {})
+        hdr = params.get("headers")
+        hdr = hdr if isinstance(hdr, dict) else {}
         detail = "headers=" + ",".join(sorted(str(x) for x in hdr))
     else:
         value = params.get(targ_key, "") if targ_key else ""
