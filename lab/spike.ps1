@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$GuestRepoPath,
     [Parameter(Mandatory = $true)][string]$GuestPython,
     [Parameter(Mandatory = $true)][string]$CanaryUrl,
-    [string]$Python = "python",
+    [string]$Python = "py",
     [string]$Volatility = "vol.exe",
     [int]$CanaryPort = 8765,
     [int]$CaptureDelaySeconds = 15,
@@ -77,9 +77,15 @@ try {
     $currentCriterion = "tool-discovery"
     $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
     $vbox = $vboxCommand.Source
-    $volCommand = Get-Command $Volatility -ErrorAction Stop
+    $volCommand = Get-Command $Volatility -ErrorAction SilentlyContinue
+    if (-not $volCommand) {
+        throw "SETUP MISSING: '$Volatility' not found on PATH. Install Volatility 3 (vol.exe) or pass -Volatility <path>."
+    }
     $vol = $volCommand.Source
-    $pythonCommand = Get-Command $Python -ErrorAction Stop
+    $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
+    if (-not $pythonCommand) {
+        throw "SETUP MISSING: '$Python' not found on PATH. Install Python or pass -Python <path> (on Windows the 'py' launcher is the usual default)."
+    }
     $pythonExe = $pythonCommand.Source
     $pluginPath = Join-Path $RepoRoot "plugins"
     $corePath = Join-Path $RunDir "mem.elf"

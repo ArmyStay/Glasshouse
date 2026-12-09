@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 127 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
+> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 130 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
 
 ## The problem
 
@@ -48,7 +48,7 @@ No image handy:
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m pytest -q    # 127 tests, seconds, no image needed
+python -m pytest -q    # 130 tests, seconds, no image needed
 ```
 
 ## Coverage
