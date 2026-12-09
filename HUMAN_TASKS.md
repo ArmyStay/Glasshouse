@@ -1,99 +1,214 @@
-# Human Tasks — First Windows Run, Contest Delivery, and High-Value Improvements
+# Human Tasks — Everything You Need To Do, In Simple Steps
 
-**Current reality:** Glasshouse has synthetic tests and an automated lab workflow, but no Windows memory image has been analyzed. A successful script run is not proof that recovery works. Keep Windows support claims out of the README until you have reviewed a real run directory and its evidence.
+This is the complete to-do list. Each step is one action. Do them in order.
+Everything here is work that only a person on a Windows machine (and with an
+email account) can do.
 
-**Deadline in the project plan:** 31 Dec 2026. Start the contest/ICLA work now, and aim to submit early rather than on the final day. Re-check dates, eligibility, required files, and submission instructions on the official contest page; repository notes can go stale.
+**Where the project stands today:** the tool is written and has 107 automated
+tests, but it has **never been run on a real Windows memory image**. Until you
+complete Phase 2–4, nobody can claim it works on Windows. That is the single
+most important thing on this list.
 
-## Do these first — blockers before trusting the first run
+**Deadline:** 31 December 2026 — but plan to submit around **21–24 December**,
+not on the last day.
 
-- [ ] **Request the contest ICLA and confirm the submission checklist.** Ask the organizer how to obtain/sign the Individual Contributor License Agreement and confirm the accepted sample format, size/transfer method, deadline/time zone, and write-up requirements. Keep personal/banking/identity information out of the repository and public PRs.
-- [ ] **Verify first-run symbol handling.** `lab/spike.ps1` now calls preflight with `-AllowColdSymbols`, so an empty cache warns rather than blocking and `windows.info` can warm it after capture. Ensure the host can reach the symbol server; if not, warm the cache from an authorized compatible Windows image first. Confirm symbol failures remain visible and are not mistaken for a zero-hit scan.
-- [ ] **Verify automatic selection of the unlabelled Python driver.** The spike runs `agent_session.py` with no planted markers and no debugging flags: selection must come from process relationships (a child browser with `--remote-debugging-pipe`/`--remote-debugging-port`, or a child controller carrying framework markers) and from recovered protocol evidence. Check that the driver PID appears among scanned processes (evidence `child_browser_debug_transport` / `child_marker:*`) and inspect `glasshouse.log`/JSONL. Do not infer controller recovery from browser effects alone. The earlier `playwright-glasshouse-<GUID>` command-line marker was removed precisely because it made a successful run prove less than it appeared to.
-- [ ] **Check the PowerShell scripts on the actual Windows host.** PowerShell was not available in the development environment, so `lab/check.ps1` and `lab/spike.ps1` have not been parsed or executed here. Run the preflight, fix any syntax/VirtualBox CLI issues, and keep the console transcript.
-- [ ] **Verify the installed Volatility package version.** The installable PyPI distribution is `volatility3==2.28.2`; `volatility3==3.28.2` is not published. Confirm that the Python environment used by the preflight and the `vol.exe` you invoke are the same intended installation (`python -m pip show volatility3`, `vol.exe --help`).
+**Need to explain the project to someone?** Read `docs/EXPLAINER.md` first. It
+explains everything in plain language.
 
-## Set up a safe, reproducible Windows lab
+---
 
-- [ ] Use a disposable, supported Windows 10/11 VM. Take a clean snapshot. Install VirtualBox Guest Additions and ensure the VM is running before the spike.
-- [ ] Create a shared folder so the guest account can read the repository at the path passed as `-GuestRepoPath`. Install Python in the guest; install Playwright and its Chromium browser in that same guest Python environment.
-- [ ] Confirm guest-to-host canary connectivity. The example uses `http://10.0.2.2:8765/` and binds the server to `0.0.0.0`; verify the host firewall permits only the intended disposable lab traffic. Do not expose the canary server to an untrusted network.
-- [ ] Warm Windows symbols if possible, run `python -m pip install -r requirements-dev.txt`, and run `python -m pytest -q` plus `python -m compileall -q plugins` on the same branch you plan to test.
-- [ ] Run `.\lab\check.ps1` from PowerShell after setup. Resolve each reported prerequisite instead of skipping it.
+## Phase 0 — Paperwork and environment (do this now, before anything else)
 
-## Run and assess the first Windows capture
+1. [ ] **Email the contest organizers** (`contest@volatilityfoundation.org`) and ask for:
+   - the ICLA (the license agreement you must sign before submitting),
+   - the exact list of files they expect,
+   - how they want the big memory sample delivered (link? size limit?),
+   - the deadline in their time zone.
+   Keep your personal, banking, and ID details out of the repository and out
+   of public pull requests — only send them directly to the organizers.
+2. [ ] **Read the official contest page** and re-check the rules. Notes in this
+   repository can go stale; the contest page is the truth.
+3. [ ] **Check your Windows machine** (a Windows 10/11 PC or VM) has:
+   - VirtualBox installed,
+   - Python installed on the host,
+   - internet access to the Windows symbol server (needed once, for debugging
+     symbols — see step 5).
 
-Use this command from the repository root on the Windows **host**, adjusting VM and guest paths:
+## Phase 1 — Build the lab VM (one-time setup)
 
-```powershell
-.\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/"
-```
+1. [ ] Create a **disposable Windows 10/11 VM** in VirtualBox. Take a clean
+   snapshot now. (Everything in the VM is test data only.)
+2. [ ] Install **VirtualBox Guest Additions** in the VM.
+3. [ ] Share this repository into the VM (a shared folder), so the guest can
+   read it at a path like `C:\Glasshouse`.
+4. [ ] Inside the VM, install Python, then install Playwright **and** its
+   Chromium browser into that same Python.
+5. [ ] On the host, warm the Windows symbol cache if you can (or just make
+   sure the machine can reach the symbol server). The lab script accepts a
+   cold cache (`-AllowColdSymbols`) but symbol failures must stay visible —
+   a symbol failure must never look like "nothing found".
+6. [ ] On the host, from the repository root, run the checks:
+   ```powershell
+   python -m pip install -r requirements-dev.txt
+   python -m pytest -q
+   python -m compileall -q plugins
+   ```
+   All tests must pass on the exact branch you are about to test.
+7. [ ] Run the preflight script and fix **every** problem it reports (do not
+   skip any):
+   ```powershell
+   .\lab\check.ps1
+   ```
+   These PowerShell scripts have never been run on a real Windows host
+   before — expect to fix small issues. Keep the console transcript.
+8. [ ] Confirm the canary web page is reachable from the VM:
+   `http://10.0.2.2:8765/` (the host runs the canary server on port 8765).
+   Check the host firewall allows **only** this disposable lab traffic. Never
+   expose that server to a real network.
 
-The script prompts for the guest account used by VirtualBox Guest Additions. It should create `results/run-<timestamp>/` containing the core, JSONL, summary, and logs.
+## Phase 2 — Do the first test run
 
-- [ ] Check that the VM dump completed and that `windows.info` and `windows.pslist` succeeded. Confirm the expected guest OS/build and that the Python driver and Chromium processes appear in process output.
-- [ ] Read `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and `glasshouse.jsonl`. Confirm that the dummy canary marker, expected Playwright/CDP calls, source/role evidence, offsets, timestamps (only where recovered), listener/client observations, and scanner stats make sense. A listener, browser effect, or process name alone is not proof that a protocol action was recovered.
-- [ ] Optionally verify canary placement without unredacting anything: rerun with `--canary-file <marker file>` (or generate one with `lab/spike.ps1 -CanaryFile <path>`) and check that `canary.match` rows land at plausible offsets. Reports carry only salted digests; the salt is logged once per run (and recorded in the JSONL header), so anyone holding the canary file can recompute the digests offline. **The canary must be high-entropy** (GUID/random): the published salt + digests make a guessable phrase brute-forceable offline even though plaintext is never written. Forms under 8 characters or beyond 256 are dropped with a warning — dropped forms match nothing. Pass `--canary-salt <hex>` to reproduce the exact digests of a previous run.
-- [ ] Compare recovered records against the known demo actions. Record missing actions and false positives; inspect whether the driver PID was scanned. If there are zero hits, use the diagnostics to distinguish “no candidate anchors,” “finder/parser rejected candidates,” “process not selected,” and “memory read/symbol failure.” A negative result does **not** prove the action never happened.
-- [ ] Keep the raw image and complete run directory private and access-controlled. The dump can contain unrelated guest memory. Do not commit it, upload it to a public issue/PR, or include real credentials, cookies, personal data, or private memory in a demo.
-- [ ] If recovery succeeds, rerun from a clean snapshot at least once. Preserve a short lab note with VM OS/build, Volatility/package version, browser/Playwright versions, plugin command/options, image SHA-256, run timestamp/time zone, symbol outcome, and expected-vs-recovered actions. Hashes and metadata are safe to share only after checking they reveal no sensitive host details.
-- [ ] Check the handle-level transport rows (`HANDLE.shared_file_object` / `HANDLE.shared_pipe_name` / `HANDLE.debug_pipe`, source `handles`). The controller row should name the shared pipe object and both handle values (for example `PID 4412 handle 0x1c … same pipe object … chrome.exe PID 6104 handle 0x2b4`). A shared anonymous pipe can also be a stdio capture harness — the row's wording says which claim is made. Remember the handle walk is unvalidated against a live image until this run.
+1. [ ] From the repository root on the **host**, run:
+   ```powershell
+   .\lab\spike.ps1 -VmName "Glasshouse-Win11" -GuestRepoPath "C:\Glasshouse" -GuestPython "C:\Python311\python.exe" -CanaryUrl "http://10.0.2.2:8765/" -CanaryFile ".\results\canary.txt"
+   ```
+   (Adjust the VM name and paths to yours. `-CanaryFile` generates a random
+   high-entropy canary file for later verification.)
+2. [ ] When asked, type the VM's guest account password (used by VirtualBox
+   to run things inside the VM; it is not saved).
+3. [ ] Wait. The script starts a test agent in the VM, lets it drive a
+   browser on the canary page, then dumps the VM's memory. It writes
+   everything into `results\run-<timestamp>\`.
 
-## Deliver the sample before anyone asks
+## Phase 3 — Check the results (this is the important part)
 
-Follow `docs/SAMPLE_DELIVERY.md`. In short:
+1. [ ] Check the dump happened: `windows-info.log` and `windows-pslist.log`
+   exist and look sane, and you can see both a `python.exe` (the agent) and a
+   `chrome.exe`/`msedge.exe` (the browser) in the process list.
+2. [ ] Open `SUMMARY.md`, `glasshouse.log`, `guest-agent.log`, and
+   `glasshouse.jsonl`. You should see the demo actions recovered: the page
+   navigation, the typing (shown as `[REDACTED:typed-input len=…]`, never the
+   real text), a cookie read, and the canary marker from the page.
+   - Remember: a process name, or a network listener, or a page effect alone
+     is **not** proof. The proof is the recovered protocol messages.
+3. [ ] **Check the controller was found by evidence, not by name.** The agent
+   runs unlabelled (no special command line). In `glasshouse.jsonl`, the
+   agent's process should show evidence like `child_browser_debug_transport`
+   or `child_marker:…` — i.e. "this process launched a browser with a debug
+   pipe". If it is only found because of its file name, something is wrong.
+4. [ ] **Check the handle rows** (source `handles`, methods
+   `HANDLE.shared_file_object` / `HANDLE.shared_pipe_name` /
+   `HANDLE.debug_pipe`). You want a row like
+   *PID 4412 holds handle 0x1c … same pipe object … chrome.exe PID 6104
+   handle 0x2b4* — proof at the kernel level that the agent and the browser
+   shared the debug pipe. (A shared anonymous pipe can also be a
+   output-capture pipe; each row says which claim it is making. This feature
+   has never been tested on a real image before — this run is its first test.)
+5. [ ] **Verify the canary (optional but recommended):** the run used
+   `--canary-file`. Check `canary.match` rows in the JSONL: they show only
+   salted digests and offsets, never the canary text. Anyone with the canary
+   file can verify the digests offline. (If you ever make your own canary, it
+   must be random/long — a guessable word could be brute-forced from the
+   published digests. Forms under 8 characters are dropped with a warning.)
+6. [ ] **Compare with what the demo actually did.** The guest agent's log
+   lists the actions it performed. Make a small table: expected vs recovered.
+   Write down anything missing and anything extra. If there are **zero** hits,
+   find out which reason it was: (a) no candidate messages found,
+   (b) candidates found but rejected, (c) the process was not selected for
+   scanning, or (d) memory/symbols could not be read. Each is different, and
+   "zero hits" never proves the activity did not happen.
+7. [ ] **Keep everything private.** The memory dump contains everything that
+   was in the VM's RAM. Keep `results\run-…\` and `mem.elf` access-controlled.
+   Never commit them, never upload them to a public issue/PR, never put real
+   passwords or personal data in the demo.
+8. [ ] **If it worked: do it again** from the clean snapshot (at least one
+   repeat run). Write a short lab note: Windows build, tool versions, the
+   exact commands, the image SHA-256, date/time zone, whether symbols
+   worked, and your expected-vs-recovered table.
 
-- [ ] `Get-FileHash .\mem.elf -Algorithm SHA256` immediately after the dump; write `mem.elf.sha256`.
-- [ ] Compress (xz/7z), hash the archive too, and put both hashes in `SUMMARY.md`.
-- [ ] Upload to a private link restricted to the contest organiser; quote the archive SHA-256 in the submission email; send the archive password in a **separate** message. Offer SFTP/post on request. Never publicly host the image.
-- [ ] Run the sanitisation checklist in the delivery plan (dummy data only, generic guest names, no real cookies) before hashing.
+## Phase 4 — Do the negative run (prove the tool stays quiet)
 
-## Improve the project so it stands out for useful reasons
+1. [ ] From a **clean snapshot**, use the browser normally for a few minutes
+   (browse ordinary websites). No automation tools, no debugging.
+2. [ ] Dump the memory the same way and run Glasshouse on it.
+3. [ ] Expected result: **no** high-risk findings and no sequence findings.
+   If this run also reports agent activity, the tool has false positives and
+   you must investigate before submitting. Write down the result either way.
 
-These ideas aim for a result investigators can trust and reproduce—not just a larger feature list.
+## Phase 5 — Package and send the memory sample
 
-### 1. Build a small ground-truth benchmark with negative controls
+Full details in `docs/SAMPLE_DELIVERY.md`. Short version:
 
-- [ ] Create a **positive** synthetic run (the existing Playwright/CDP canary) and a **negative** run (ordinary browser use without an automation driver/debugging session) from clean VM snapshots.
-- [ ] Write down expected actions before scanning, then compare recovered action, process, role evidence, timestamp, and offset. Include a static-string/no-JSON negative fixture and a benign normal-browser capture.
-- [ ] Report what was recovered, what was missed, and what false positives appeared. Do not tune the rules only to the positive sample.
-- [ ] If time permits, add a second supported Windows build or Chromium version as a separate compatibility result. Do not generalize beyond tested combinations.
+1. [ ] Immediately after the dump, compute the hash:
+   ```powershell
+   Get-FileHash .\mem.elf -Algorithm SHA256 | Tee-Object mem.elf.sha256
+   ```
+2. [ ] Compress the dump (7z or xz). Compute the archive's SHA-256 too.
+   Put **both** hashes in `SUMMARY.md`.
+3. [ ] Check the sanitisation list first: dummy data only, generic guest
+   user/hostname (`labuser`, `win-lab`), no real cookies or accounts.
+4. [ ] Upload the archive to a **private** link (OneDrive/Google Drive/
+   SwissTransfer-style) restricted to the contest organizers. Never a public
+   link.
+5. [ ] In the submission email, quote the archive SHA-256 in plain text. Send
+   the archive password in a **separate** message. Offer SFTP or post if they
+   prefer.
 
-**Why this helps:** a modest honest benchmark with a negative control is more useful than a broad unsupported “AI browser detection” claim. It demonstrates effort, completeness, and limitations in a way a reviewer can reproduce.
+## Phase 6 — Finish the submission and send it early
 
-### 2. Make every finding explainable
+1. [ ] Make sure the signed ICLA is done (Phase 0).
+2. [ ] The submission needs: source code, the memory sample (Phase 5),
+   usage instructions (README), and a write-up (use `docs/WRITEUP.md` — it
+   already has the story, the before/after, the negative control, and the
+   honest limits).
+3. [ ] In the write-up and email, state **exactly** which Windows build and
+   tool versions were tested, and what the runs showed. If the Windows run
+   did not recover the demo session, say so honestly and narrow the claims —
+   never claim Windows support from tests alone.
+4. [ ] Final checks on the exact commit you submit:
+   ```powershell
+   python -m pytest -q
+   python -m compileall -q plugins
+   ```
+   Then check `git status` is clean of memory images, credentials, generated
+   JSONL, and private logs.
+5. [ ] **Send the submission around 21–24 December.** Keep 25–30 December as
+   spare time for problems (rejected attachment, transfer issue, questions).
+   Do not wait for the 31st.
 
-- [ ] For each high-risk finding, show the exact supporting records/offsets, the attribution evidence, and whether the order came from wall-clock timestamps or only memory co-location.
-- [ ] Keep the sequence-rule caveats in `docs/SEQUENCE_RULES.md` unchanged unless new real evidence justifies an update. Never describe co-location as exfiltration, causation, or proof of intent.
-- [ ] Document the role model plainly: browser evidence, controller evidence, parent evidence, uncertain attribution, and unsupported/unparsed formats should remain distinguishable.
-- [ ] Have a forensic practitioner or technically literate peer review a sample report: can they tell what is observed versus inferred without reading the source?
+## Phase 7 — Only if time remains (nice-to-haves, in priority order)
 
-**Why this helps:** investigation tools are judged by defensibility and clarity, not by how severe their alert labels sound.
+1. [ ] **Ground-truth benchmark:** keep the positive run (Phase 2/3) and the
+   negative run (Phase 4); write expected-vs-recovered for both, including
+   false positives. Do not tune the tool to only look good on the positive
+   run.
+2. [ ] **Explainable findings:** for every high-risk row, record which
+   offsets support it and whether the order came from timestamps or only
+   from memory positions. Never call co-location "exfiltration" or "proof".
+3. [ ] **Evidence bundle:** add a small `manifest` file to each run directory
+   (image hash, versions, options, which PIDs were scanned, output hashes) —
+   with no secrets or private paths inside it.
+4. [ ] **Scope table:** a short "supported / partially supported / not
+   covered" table in the docs (Firefox not parsed, extensions without a
+   debugger session, TCP handle-to-port mapping not attempted, and so on).
 
-### 3. Ship a privacy-safe evidence bundle
+## Suggested calendar
 
-- [ ] Add a compact run manifest to the output directory: input image hash, tool/framework versions, plugin options, symbol status, selected process PIDs/roles, scan budgets, and output file hashes.
-- [ ] Ensure the manifest never copies secrets or unnecessary host/user paths. Keep redaction on; treat `--no-redact` as dangerous and lab-only.
-- [ ] Include the synthetic trace’s expected action list and a short explanation of how to verify the JSONL. Keep the raw memory image separate and access-controlled unless the contest organizer explicitly accepts its secure transfer.
+| Dates | Do |
+|---|---|
+| Now | Phase 0 (email + rules + machine check) |
+| Next 2–3 days | Phase 1–2 (lab + first run), fix what breaks |
+| Then 2–3 days | Phase 3–4 (assess + negative run), repeat runs |
+| 16–20 Dec | Phase 5–6 (package + write-up + peer review) |
+| 21–24 Dec | Send the submission |
+| 25–30 Dec | Spare time only |
 
-**Why this helps:** another analyst can reproduce and audit the result while the project minimizes accidental exposure of sensitive memory.
+## Hard rules (never break these)
 
-### 4. Focus the final scope
-
-- [ ] Prioritize the one core contribution: recovering and cautiously attributing browser-control actions from process memory. Defer Plugin B, an HTML dashboard, and broad browser/extension claims until the core Windows run is real and repeatable.
-- [ ] Add a concise “supported / partially supported / not covered” table. At minimum disclose the pipe-transport netscan blind spot, Firefox’s `browser_unparsed` status, extension activity without a visible debugger session, and the limits of process-parent attribution.
-- [ ] Keep performance expectations visible: per-VAD budget, bytes skipped, read failures, parser rejections, and per-parser candidate/hit counts. A scan that completed with zero hits must be distinguishable from one that did not scan the intended process.
-
-## Suggested schedule to the 31 Dec deadline
-
-- **8–10 Dec:** request ICLA, confirm current rules, prepare VM/Guest Additions/shared path, resolve the cold-symbol and process-scope blockers, and make the first capture attempt.
-- **11–15 Dec:** debug and repeat the positive run; add at least one benign negative control and record expected-versus-recovered results.
-- **16–20 Dec:** finish the evidence manifest, supported/unsupported table, instructions, and concise write-up. Ask a peer to review the result for overclaims and usability.
-- **21–24 Dec:** clean checkout test, verify submission files and sample privacy, send the submission if the evidence is sufficient. Keep 25–30 Dec as contingency, not the planned submission window.
-
-## Contest package and final review
-
-- [ ] Verify current official contest rules and request/sign the ICLA before submission. Confirm how the memory sample should be delivered and whether private/synthetic VM images are acceptable.
-- [ ] Prepare the required source, memory sample, usage instructions, and a short write-up explaining the problem, what is novel/useful, the tested environment, expected/recovered evidence, limitations, and why the work matters to investigators.
-- [ ] Make sure the write-up says exactly which Windows image/build and tool versions were actually tested. If the Windows spike does not recover the Playwright session, describe the result honestly and revise scope; do not claim Windows support based on Linux or synthetic tests.
-- [ ] Run the full test/compile checks on the final commit, verify README commands from a clean environment, and check that no memory images, credentials, generated JSONL, or private logs are staged.
-- [ ] Submit early enough to handle a rejected attachment, transfer issue, ICLA question, or final test failure; do not wait until 31 Dec.
+- Never publish the memory dump or anything from it. It is private evidence.
+- Never claim something works on Windows before a real Windows run says so.
+- Never present a listener, a process name, or a page effect as proof of an
+  action — only recovered protocol messages are proof.
+- Keep redaction on. `--no-redact` is for isolated labs only.
+- A "nothing found" result is honest output, not a failure — say what was
+  scanned and what could not be read.
