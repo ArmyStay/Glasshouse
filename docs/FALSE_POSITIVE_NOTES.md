@@ -65,8 +65,8 @@ known limitation, not a regression:
   a judge will blame the plugin for platform-level misses. The `--stats`
   coverage line attributes unreadable bytes to a page-state reason (paged-out,
   transition, demand-zero, unmapped) so a miss can be explained: pages
-  reported `paged-out` live in the pagefile and can be recovered by attaching
-  the pagefile as a swap layer (volatility3 `--single-swap-locations`);
-  compressed-store pages remain unreadable.
+  reported `paged-out` live in the pagefile and are recoverable **if the
+  analyst supplies the pagefile** (volatility3 `--single-swap-locations`
+  swap layers); compressed-store pages remain unreadable.
 
 A negative result is not proof the action never happened. Interpret Glasshouse output alongside process, socket, acquisition, and independent timeline evidence. Keep the caveats in [the sequence-rule notes](SEQUENCE_RULES.md) intact when reporting findings.
