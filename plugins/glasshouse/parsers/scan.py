@@ -142,6 +142,29 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
     return totals
 
 
+def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
+    """Record-set form of the scan-coverage line.
+
+    Returns None when nothing was scanned; otherwise carries the human line
+    (``scanned 412 MiB; 88 MiB unreadable (paged-out 61, transition 19,
+    unmapped 8)``) plus structured bytes for ``verdict.json``.
+    """
+    stats = list(scan_stats or ())
+    if not stats:
+        return None
+    totals = coverage_summary(stats)
+    mib = 1024 * 1024
+    reasons = ", ".join(f"{name} {count / mib:.0f}"
+                        for name, count in sorted(totals["by_reason"].items())) or "no unreadable pages"
+    return {
+        "detail": (f"scanned {totals['scanned'] / mib:.0f} MiB; "
+                   f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"),
+        "scanned_bytes": totals["scanned"],
+        "unreadable_bytes": totals["unreadable"],
+        "by_reason": dict(totals["by_reason"]),
+    }
+
+
 class MemoryScanner:
     def __init__(
         self,

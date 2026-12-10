@@ -170,3 +170,26 @@ def test_canary_outputs_do_not_leak_the_file_path(monkeypatch, tmp_path, caplog)
     assert "canary-verification" in text and "salt_hex" in text   # digests + salt ARE published
     assert str(canary_file) not in text                            # the path is not
     assert str(canary_file) not in "".join(r.getMessage() for r in caplog.records)
+
+
+def test_script_mapping_detail_composes_the_launch_chain():
+    from glasshouse.controlplane import script_mapping_detail
+    detail = script_mapping_detail(
+        r"C:\Users\lab\driver.js", 0x7FF6A0000,
+        token={"session": 1, "integrity": "Medium", "sid": "S-1-5-21-1-2-3-1001"},
+        created="2026-02-10T12:00:00+00:00", parent_pid=678, parent_name="explorer.exe",
+        parent_delta_s=1.3)
+    assert detail == ("driver script: C:\\Users\\lab\\driver.js (mapped from disk, VAD 0x7ff6a0000); "
+                      "launch chain: process created 2026-02-10T12:00:00+00:00, "
+                      "parent PID 678 explorer.exe, +1.3 s after the parent; "
+                      "token: session 1, integrity Medium, sid S-1-5-21-1-2-3-1001")
+
+
+def test_token_context_is_defensive_on_broken_structures():
+    from glasshouse.controlplane import _token_context
+
+    class Broken:
+        def __getattr__(self, name):
+            raise RuntimeError("unreadable object")
+
+    assert _token_context(Broken()) == {}

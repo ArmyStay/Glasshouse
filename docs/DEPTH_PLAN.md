@@ -1,11 +1,14 @@
 # Post-run depth plan — selection, specs, and the gate
 
-> **Status: PLAN. Nothing here lands before a successful Windows run exists**
-> (`results/run-<ts>/verdict.json` from the spike run). The ordering rule is
-> the point: the previous slope was seven PRs and zero images. Each item
-> below lands only with (a) a `verdict.json` field and (b) one short
-> paragraph in `docs/` carrying the number from the real image. **No
-> paragraph, no claim in the write-up.**
+> **Status (10 Dec 2026): the selection below is IMPLEMENTED on this branch** (user
+> directive "Ok implement these" — the code-ordering part of the earlier rule is
+> superseded for these items): socket-pair rework, coverage-as-data, and the
+> driver-script join are in `plugins/glasshouse/controlplane.py`, and
+> `spike.ps1` writes `socket_pair_resolved`, `driver_script_resolved`, and
+> top-level `coverage` into `verdict.json`. **The claim gate is NOT superseded:**
+> each item's docs paragraph may still only be written with the number from a real
+> Windows run (`results/run-<ts>/verdict.json` from the spike run). **No paragraph,
+> no claim in the write-up.** Item 3 stays stretch — CreatePipe verification first.
 
 ## Selection (decided 10 Dec 2026)
 

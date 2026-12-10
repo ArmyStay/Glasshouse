@@ -16,11 +16,11 @@ from volatility3.plugins.windows import cmdline, handles as win_handles, netscan
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
-from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region, coverage_summary
+from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region, coverage_record, coverage_summary
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
-from volatility3.plugins.glasshouse.parsers.redact import sanitize_text
+from volatility3.plugins.glasshouse.parsers.redact import sanitize_text, redact_text
 from volatility3.plugins.glasshouse.parsers.transport import HandleRef, TransportMatch, match_transports
 from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, RUNTIME_NAMES, image_from_command
 from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
@@ -93,6 +93,94 @@ def timesketch_fields(record, fallback_when=None, fallback_desc="process create 
     else:
         fields["timestamp_desc"] = "no wall-clock time recovered; ordering is memory-offset only"
     return fields
+
+
+_SCRIPT_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".py", ".pyw",
+                      ".ps1", ".rb", ".php", ".lua", ".wsf")
+
+_INTEGRITY_LEVELS = {0x1000: "Low", 0x2000: "Medium", 0x2100: "MediumPlus",
+                     0x3000: "High", 0x4000: "System"}
+
+
+def _sid_string(sid) -> Optional[str]:
+    """Format a kernel SID object as an S-R-I-S string; None when unreadable."""
+    try:
+        formatted = sid.format()
+        if formatted:
+            return str(formatted)
+    except Exception:
+        pass
+    try:
+        authority = int.from_bytes(bytes(int(b) for b in sid.IdentifierAuthority.Value), "big")
+        count = min(int(sid.SubAuthorityCount), 15)
+        sub = "-".join(str(int(sid.SubAuthority[index])) for index in range(count))
+        return f"S-1-{authority}-{sub}" if sub else f"S-1-{authority}"
+    except Exception:
+        return None
+
+
+def _token_context(proc) -> dict:
+    """Best-effort Token SID / integrity level / session from kernel structures.
+
+    Every read is guarded: a partial picture (e.g. session only) is emitted, a
+    failed one is omitted — never guessed.  The SID half mirrors what
+    ``windows.getsids`` does; the integrity level is the Mandatory Label group
+    (S-1-16-*) inside the token's groups.
+    """
+    info = {}
+    try:
+        info["session"] = int(proc.get_session_id())
+    except Exception:
+        pass
+    try:
+        token = proc.Token.dereference().cast("_TOKEN")
+        try:
+            sid_text = _sid_string(token.TokenUser.Sid.dereference())
+            if sid_text:
+                info["sid"] = sid_text
+        except Exception:
+            pass
+        try:
+            groups = token.Groups.Groups
+            for index in range(min(int(token.Groups.GroupCount), 128)):
+                sid_text = _sid_string(groups[index].Sid.dereference())
+                if sid_text and sid_text.startswith("S-1-16-"):
+                    try:
+                        level = int(sid_text.rsplit("-", 1)[1])
+                    except ValueError:
+                        level = -1
+                    info["integrity"] = _INTEGRITY_LEVELS.get(level, sid_text)
+                    break
+        except Exception:
+            pass
+    except Exception:
+        pass
+    return info
+
+
+def script_mapping_detail(path, start, token=None, created=None,
+                          parent_pid=None, parent_name=None,
+                          parent_delta_s=None) -> str:
+    """One line: the driver script recovered from the section object.
+
+    ``driver script: C:\\...\\driver.js (mapped from disk, VAD 0x7ff6a0000)``
+    plus the launch chain in kernel timestamps and the token context — the
+    path comes from VAD -> _CONTROL_AREA -> _FILE_OBJECT -> FileName, not
+    from a heap string.
+    """
+    detail = f"driver script: {path} (mapped from disk, VAD 0x{start:x})"
+    chain = []
+    if created:
+        chain.append(f"process created {created}")
+    if parent_pid is not None:
+        chain.append(f"parent PID {parent_pid}" + (f" {parent_name}" if parent_name else ""))
+    if parent_delta_s is not None:
+        chain.append(f"+{parent_delta_s:.1f} s after the parent")
+    if chain:
+        detail += "; launch chain: " + ", ".join(chain)
+    if token:
+        detail += "; token: " + ", ".join(f"{key} {value}" for key, value in token.items())
+    return detail
 
 
 def handle_transport_rows(matches, names, incomplete_pids=(), errors=None, walk_partial=False):
@@ -227,6 +315,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         process_rows = []
         by_pid = {}
         children = {}
+        self._proc_meta = {}
         for proc, alive in rows:
             try:
                 pid = int(proc.UniqueProcessId)
@@ -247,6 +336,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 parent_pid = int(proc.InheritedFromUniqueProcessId)
             except Exception:
                 parent_pid = None
+            try:
+                created_ms = proc.get_create_time().timestamp() * 1000.0
+            except Exception:
+                created_ms = None
+            self._proc_meta[pid] = (name, parent_pid, created_ms)
             if not alive:
                 psscan_only_pids.add(pid)
             row = (proc, pid, name, command, parent_pid)
@@ -386,17 +480,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         if object_errors:
             vollog.warning("Glasshouse ignored %d malformed/unreadable netscan objects", object_errors)
 
+        # Socket pairs are the primary gate (kernel 4-tuple evidence); the
+        # cmdline-declared ports are corroboration only.  A pair exists when a
+        # client endpoint and a browser listener/accepted endpoint agree on
+        # the port tuple — no declared port required.
         correlated_ports = set(expected_ports)
         correlated_ports.update(port for pid, _address, port, matched in listeners if matched)
-        # A client pair is evidence even without a flag (in-process CDP enable
-        # leaves a listener and connections but no argv): unmatched browser
-        # listener ports join the filter and are scored at the
-        # no_debug_port_flag tier below.
         unflagged_listener_ports = {port for pid, _address, port, matched in listeners if not matched}
+        listener_ports = correlated_ports | unflagged_listener_ports
+        inbound = [item for item in inbound if item[2] in listener_ports]
         endpoints = [item for item in candidate_endpoints
-                     if item[4] in correlated_ports or item[4] in unflagged_listener_ports]
-        inbound = [item for item in inbound
-                   if item[2] in correlated_ports or item[2] in unflagged_listener_ports]
+                     if item[4] in listener_ports or item[4] in expected_ports]
 
         def _addr_compatible(first, second):
             if first is None or second is None:
@@ -420,6 +514,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
 
         client_by_ports = {(int(local_port), int(remote_port)): pid
                            for pid, _la, local_port, _ra, remote_port, _st in candidate_endpoints}
+        servers_by_local_port = {}
+        for server in inbound:
+            servers_by_local_port.setdefault(int(server[2]), []).append(server)
 
         actions = []
         for pid, address, port, matched in listeners:
@@ -441,38 +538,60 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         for pid, local_addr, local_port, remote_addr, remote_port, state in inbound:
             client_pid = client_by_ports.get((int(remote_port), int(local_port)))
             pairing = f"; client PID {client_pid} of this accepted connection" if client_pid is not None else ""
+            state_flag = ("connection_state_established" if "ESTABLISHED" in str(state).upper()
+                          else "connection_state_weak")
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
                 detail=(f"connection to browser debug port from {remote_addr} ({state}); "
                         f"covers remote clients of listeners bound to 0.0.0.0{pairing}"),
                 risk=Risk.MEDIUM,
-                flags=["debug_port_client", "inbound_debug_connection"]
-                      + (["debug_client_pairing"] if client_pid is not None else []),
+                flags=["debug_port_client", "inbound_debug_connection", state_flag]
+                      + (["debug_client_pairing", "socket_4tuple_pair"] if client_pid is not None else []),
                 confidence=.65,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
             process_name = process_info.get(pid, ("unknown.exe",))[0]
             loopback = _is_loopback(remote_addr)
             server_pid, listener_matched = _pair_listener(remote_port, remote_addr)
+            # Full 4-tuple join (field values only, never object identity):
+            # an accepted browser endpoint whose remote port is this client's
+            # local port and whose local port is the listener's port.
+            quad = None
+            for server in servers_by_local_port.get(int(remote_port), ()):
+                if (int(server[4]) == int(local_port)
+                        and _addr_compatible(server[3], local_addr)
+                        and _addr_compatible(server[1], remote_addr)):
+                    quad = server
+                    break
+            if quad is not None and server_pid is None:
+                server_pid = quad[0]
+            observed_states = [str(state)] + ([str(quad[5])] if quad is not None else [])
+            if quad is None:
+                state_flag = "connection_state_unverified"
+            elif all("ESTABLISHED" in part.upper() for part in observed_states):
+                state_flag = "connection_state_established"
+            else:
+                state_flag = "connection_state_weak"
             if server_pid is not None:
                 detail = (f"PID {pid} is the client of PID {server_pid}'s debug port {remote_port} "
-                          f"({'loopback' if loopback else 'non-loopback'}, {state})")
+                          f"({'loopback' if loopback else 'non-loopback'}, ")
+                detail += (f"{'/'.join(observed_states)} on both ends)" if quad is not None
+                           else f"{state}; accepted server endpoint not observed)")
                 if listener_matched is False:
                     detail += "; listener carries no debugging flag (possible in-process CDP enablement)"
-                flags = ["debug_port_client", "debug_client_pairing"] \
+                flags = ["debug_port_client", "debug_client_pairing", state_flag] \
+                    + (["socket_4tuple_pair"] if quad is not None else []) \
                     + ([] if loopback else ["non_loopback_debug_target"]) \
                     + (["no_debug_port_flag"] if listener_matched is False else [])
                 # Same tiering as the listener rows: a declared-port pair is
                 # strong (0.65 loopback), a no-flag pair keeps the weak 0.45.
-                if listener_matched is False:
-                    confidence = .45
-                else:
-                    confidence = .65 if loopback else .5
+                confidence = .45 if listener_matched is False else (.65 if loopback else .5)
             else:
                 detail = (f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port "
                           f"{remote_port} ({state}); listener owner not identified")
-                flags = ["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"])
+                flags = ["debug_port_client", "cmdline_port_corroborated", state_flag] \
+                    + ([] if loopback else ["non_loopback_debug_target"])
                 confidence = .65 if loopback else .5
             actions.append((pid, process_name, Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
@@ -714,6 +833,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         except Exception:
             protect_values, winnt_protections = None, None
         regions = []
+        script_maps = {}
         vad_errors = 0
         vad_error_bytes = 0
         vad_error_unknown_sizes = 0
@@ -733,6 +853,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     path = str(vad.get_file_name())
                 except Exception:
                     path = ""
+                # Script-shaped file-backed VADs: the path here is the
+                # section-object walk (VAD -> _CONTROL_AREA -> _FILE_OBJECT ->
+                # FileName), not a heap string — collected for the
+                # VAD.mapped_script rows (driver script + launch chain).
+                if path and path.lower().endswith(_SCRIPT_EXTENSIONS):
+                    script_maps.setdefault(path, start)
                 protection = ""
                 if protect_values is not None:
                     try:
@@ -792,6 +918,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         by_reason = dict(stats.get("bytes_unreadable_by_reason") or {})
         by_reason["unmapped"] = by_reason.get("unmapped", 0) + unmapped_bytes
         stats["bytes_unreadable_by_reason"] = by_reason
+        stats["script_maps"] = [(start, path) for path, start in script_maps.items()]
         if getattr(self, "_coverage_stats", None) is None:
             self._coverage_stats = []
         self._coverage_stats.append(stats)
@@ -938,8 +1065,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             triage_hits_total = 0
             triage_errors_total = 0
             transport_errors = []
+            script_maps_by_pid = {}
+            token_ctx_by_pid = {}
             for proc, pid, name, command, role, role_evidence in candidates:
                 hits, scan_stats = self._scan_process(proc, pid, name)
+                if scan_stats.get("script_maps"):
+                    script_maps_by_pid[pid] = scan_stats["script_maps"]
+                token_ctx_by_pid[pid] = _token_context(proc)
                 for key in stats_totals:
                     for parser_name, value in scan_stats.get(key, {}).items():
                         stats_totals[key][parser_name] = stats_totals[key].get(parser_name, 0) + value
@@ -1042,6 +1174,60 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         "flags": action.flags, "count": 1, "offset": None, "session": "",
                         "message_id": None, "source": "netscan", "confidence": action.confidence,
                         "corroboration": []})
+            # Driver-script rows: path joins are section-object backed
+            # (VAD -> _CONTROL_AREA -> _FILE_OBJECT -> FileName); the launch
+            # chain comes from _EPROCESS.CreateTime and the parent pointer.
+            no_redact = bool(self.config.get("no-redact", False))
+            proc_meta = getattr(self, "_proc_meta", {}) or {}
+            for proc, pid, name, command, role, role_evidence in candidates:
+                maps = script_maps_by_pid.get(pid) or []
+                if not maps:
+                    continue
+                meta = proc_meta.get(pid) or (name, None, None)
+                parent_pid = meta[1]
+                parent_meta = proc_meta.get(parent_pid) if parent_pid is not None else None
+                created_iso = None
+                if meta[2]:
+                    try:
+                        created_iso = datetime.fromtimestamp(meta[2] / 1000, tz=timezone.utc).isoformat()
+                    except Exception:
+                        created_iso = None
+                parent_delta_s = None
+                if parent_meta and parent_meta[2] and meta[2]:
+                    parent_delta_s = (meta[2] - parent_meta[2]) / 1000.0
+                token = token_ctx_by_pid.get(pid) or {}
+                for start, path in maps:
+                    detail = script_mapping_detail(
+                        redact_text(path, enabled=not no_redact), start,
+                        token=token, created=created_iso, parent_pid=parent_pid,
+                        parent_name=(parent_meta[0] if parent_meta else None),
+                        parent_delta_s=parent_delta_s)
+                    all_records.append({
+                        "pid": pid, "process": name, "role": role,
+                        "role_evidence": ["section_object_filename"], "time": None,
+                        "framework": "glasshouse", "action": "observation",
+                        "method": "VAD.mapped_script",
+                        "target": redact_text(path, enabled=not no_redact)[:256],
+                        "detail": detail, "risk": Risk.INFO.value,
+                        "flags": ["kernel_section_object", "script_file_mapped"],
+                        "count": 1, "offset": None, "session": "",
+                        "message_id": None, "source": "vad-control-area",
+                        "confidence": 0.8, "corroboration": []})
+            cov = coverage_record(getattr(self, "_coverage_stats", ()))
+            if cov is not None:
+                all_records.append({
+                    "pid": 0, "process": "(scan coverage)", "role": "coverage",
+                    "role_evidence": ["scan_coverage_accounting"], "time": None,
+                    "framework": "glasshouse", "action": "coverage",
+                    "method": "coverage.summary", "target": "",
+                    "detail": cov["detail"], "risk": Risk.INFO.value,
+                    "flags": ["scan_coverage"], "count": 1, "offset": None,
+                    "session": "", "message_id": None, "source": "scan-coverage",
+                    "confidence": 1.0, "corroboration": [],
+                    "coverage": {"scanned_bytes": cov["scanned_bytes"],
+                                 "unreadable_bytes": cov["unreadable_bytes"],
+                                 "by_reason": cov["by_reason"]}})
+
             rule_span = options["rule-span-mb"] * 1024 * 1024
             findings = []
             try:
