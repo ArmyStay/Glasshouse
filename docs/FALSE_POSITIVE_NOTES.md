@@ -62,6 +62,11 @@ known limitation, not a regression:
   memory manager and read back as unreadable bytes — reported "unreadable",
   never "absent". Capture while the automation session is live (the lab
   harness captures mid-session by design) and say so in any report; otherwise
-  a judge will blame the plugin for platform-level misses.
+  a judge will blame the plugin for platform-level misses. The `--stats`
+  coverage line attributes unreadable bytes to a page-state reason (paged-out,
+  transition, demand-zero, unmapped) so a miss can be explained: pages
+  reported `paged-out` live in the pagefile and can be recovered by attaching
+  the pagefile as a swap layer (volatility3 `--single-swap-locations`);
+  compressed-store pages remain unreadable.
 
 A negative result is not proof the action never happened. Interpret Glasshouse output alongside process, socket, acquisition, and independent timeline evidence. Keep the caveats in [the sequence-rule notes](SEQUENCE_RULES.md) intact when reporting findings.

@@ -95,6 +95,53 @@ def _utf16_map(phase: int, n: int):
     return src
 
 
+def classify_unreadable(exc: BaseException) -> str:
+    """Map a Volatility layer error to a Windows page-state reason.
+
+    The taxonomy follows the layer's own exception hierarchy and the PTE
+    entry the paged exceptions carry:
+
+    * ``SwappedInvalidAddressException`` — the page lives in the pagefile
+      ("paged-out"); attaching the pagefile as a swap layer (volatility3's
+      ``single_swap_locations`` / ``--single-swap-locations``) resolves it.
+    * ``PagedInvalidAddressException`` with a zero entry — demand-zero /
+      never-written page; with a non-zero entry — transition page.
+    * plain ``InvalidAddressException`` — not mapped at all.
+    * anything else — "error" (counted, never silently dropped).
+    """
+    try:
+        from volatility3.framework import exceptions
+    except Exception:
+        return "error"
+    try:
+        if isinstance(exc, exceptions.SwappedInvalidAddressException):
+            return "paged-out"
+        if isinstance(exc, exceptions.PagedInvalidAddressException):
+            return "demand-zero" if not getattr(exc, "entry", 0) else "transition"
+        if isinstance(exc, exceptions.InvalidAddressException):
+            return "unmapped"
+    except Exception:
+        pass
+    return "error"
+
+
+def coverage_summary(scan_stats: Iterable[dict]) -> dict:
+    """Aggregate per-process scanner stats into one scan-coverage summary.
+
+    Returns ``{"scanned": bytes, "unreadable": bytes, "by_reason": {...}}``.
+    ``unreadable`` is the sum of the per-reason counters: read failures
+    classified by :func:`classify_unreadable` plus VAD ranges the layer would
+    not map (counted as ``unmapped``).
+    """
+    totals = {"scanned": 0, "unreadable": 0, "by_reason": {}}
+    for stats in scan_stats or ():
+        totals["scanned"] += int(stats.get("bytes_scanned", 0))
+        for reason, count in (stats.get("bytes_unreadable_by_reason") or {}).items():
+            totals["by_reason"][reason] = totals["by_reason"].get(reason, 0) + int(count)
+    totals["unreadable"] = sum(totals["by_reason"].values())
+    return totals
+
+
 class MemoryScanner:
     def __init__(
         self,
@@ -133,6 +180,7 @@ class MemoryScanner:
             "bytes_skipped_shared": 0,
             "bytes_skipped_over_budget": 0,
             "bytes_read_errors": 0,
+            "bytes_unreadable_by_reason": {},
             "bytes_empty_reads": 0,
             "finder_errors": 0,
             "finder_errors_by_parser": {name: 0 for name in parser_names.values()},
@@ -165,8 +213,11 @@ class MemoryScanner:
                     break
                 try:
                     data = self.read(region.start + rel, length)
-                except Exception:
+                except Exception as exc:
                     self.stats["bytes_read_errors"] += length
+                    reason = classify_unreadable(exc)
+                    by_reason = self.stats["bytes_unreadable_by_reason"]
+                    by_reason[reason] = by_reason.get(reason, 0) + length
                     data = None
                 if data is None or not isinstance(data, bytes) or not data:
                     if isinstance(data, bytes):

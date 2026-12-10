@@ -12,7 +12,8 @@
 | CDP session recovery | commands, events, cookies (`Storage.getCookies`), response pairing, typed-PII leak flags | implemented, synthetic-suite covered |
 | Playwright call records | framework records with `file:line`; env/source-path leaks flagged | implemented, synthetic-suite covered |
 | MCP tool calls | `tools/call` records; argv/source-path leaks flagged | implemented, synthetic-suite covered |
-| Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports | implemented; handle/net paths unvalidated on live Windows |
+| Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports; **client↔listener pairing from TCP endpoint structures** (`TCP.debug_client` rows name both owners — "PID A is the client of PID B's debug port") | implemented; handle/net paths unvalidated on live Windows |
+| Scan coverage accounting | per-scan coverage line: `scanned X MiB; Y MiB unreadable (paged-out=…, transition=…, demand-zero=…, unmapped=…)` from the layer's own error taxonomy; `paged-out` pages can be recovered by attaching the pagefile as a swap layer (`--single-swap-locations`) | implemented (synthetic tests); reason taxonomy unvalidated on live Windows |
 | Attribution & selection | conservative role classification; kernel/PEB image-name cross-checks; parent-child evidence | implemented, synthetic-suite covered |
 | Sequence rules | process-relationship findings with confidence bounded per corroborating region | implemented, synthetic-suite covered |
 | YARA content triage | `yara.content_triage` hits labelled "TRIAGE SIGNAL ONLY — not evidence" | implemented; triage is never evidence |

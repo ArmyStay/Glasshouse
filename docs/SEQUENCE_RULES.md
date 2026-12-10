@@ -25,3 +25,25 @@ Every finding includes the process ID, triggering record offsets, a confidence l
 Findings may be missed if records are overwritten, fragmented, or lack timestamps; pages that could not be read (unmapped, paged-out without swap, compressed) are reported as **unreadable**, never as absent — they may still hold evidence. Glasshouse has no Windows memory-compression support in the Volatility 3 (volatility3 2.28.2) stack; `--single-swap-locations` can make pagefile-resident pages readable. Unrelated nearby records can still produce a co-occurrence finding, and the same-site heuristic can miss abuse of a controlled subdomain.
 
 Synthetic tests cover positive and negative cases, timestamped ordering, missing times, site comparisons, per-session scoping, same-process grouping, offset limits, and finding-count bounds. The attached `VALIDATION_REAL_MEMORY.md` contains a user-provided report of Linux process-memory experiments and findings; those experiments are not Windows memory-image validation and have not been independently rerun in this checkout. The Volatility VAD walk and `netscan` integration still require an actual Windows image.
+
+## Worked example — kernel socket pairing (client ↔ listener)
+
+The netscan correlation pairs TCP *structures*, not just names. An
+established endpoint whose `RemotePort` equals a browser-owned listener's
+`Port` (addresses compared, loopback-aware) produces a row that names both
+owners:
+
+```text
+PID   Process      Method              Detail
+6104  chrome.exe   TCP.debug_listener  listener matches a declared browser debugging port
+4412  python.exe   TCP.debug_client    PID 4412 is the client of PID 6104's debug port 9222 (loopback, ESTABLISHED)
+```
+
+This is the difference between "a debug port existed" and "PID A was talking
+to PID B's debug port". The pair is flagged `debug_client_pairing`; an
+accepted connection on the browser side names its client PID the same way.
+When the listener carries no debugging flag (Chrome 136+ default profile,
+in-process CDP enablement), the pair still reports — "listener carries no
+debugging flag (possible in-process CDP enablement)" — but stays at the weak
+0.45 tier with `no_debug_port_flag`: evidence of a live debug channel, not of
+how it was enabled.

@@ -16,7 +16,7 @@ from volatility3.plugins.windows import cmdline, handles as win_handles, netscan
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
-from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region
+from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region, coverage_summary
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
@@ -388,8 +388,38 @@ class ControlPlane(interfaces.plugins.PluginInterface):
 
         correlated_ports = set(expected_ports)
         correlated_ports.update(port for pid, _address, port, matched in listeners if matched)
-        endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
-        inbound = [item for item in inbound if item[2] in correlated_ports]
+        # A client pair is evidence even without a flag (in-process CDP enable
+        # leaves a listener and connections but no argv): unmatched browser
+        # listener ports join the filter and are scored at the
+        # no_debug_port_flag tier below.
+        unflagged_listener_ports = {port for pid, _address, port, matched in listeners if not matched}
+        endpoints = [item for item in candidate_endpoints
+                     if item[4] in correlated_ports or item[4] in unflagged_listener_ports]
+        inbound = [item for item in inbound
+                   if item[2] in correlated_ports or item[2] in unflagged_listener_ports]
+
+        def _addr_compatible(first, second):
+            if first is None or second is None:
+                return True
+            sa, sb = str(first), str(second)
+            return sa == sb or (_is_loopback(sa) and _is_loopback(sb))
+
+        # Pair each client endpoint with the browser listener it targets:
+        # remote_port == listener port, addresses compatible.  The pair names
+        # both owners ("PID A is the client of PID B's debug port") — the
+        # listener row alone only says a port exists.
+        listener_by_port = {}
+        for lpid, laddr, lport, lmatched in listeners:
+            listener_by_port.setdefault(int(lport), []).append((lpid, laddr, lmatched))
+
+        def _pair_listener(remote_port, remote_addr):
+            for lpid, laddr, lmatched in listener_by_port.get(int(remote_port), ()):
+                if _addr_compatible(laddr, remote_addr):
+                    return lpid, lmatched
+            return None, None
+
+        client_by_ports = {(int(local_port), int(remote_port)): pid
+                           for pid, _la, local_port, _ra, remote_port, _st in candidate_endpoints}
 
         actions = []
         for pid, address, port, matched in listeners:
@@ -409,23 +439,45 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 risk=Risk.MEDIUM, flags=flags, confidence=confidence,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in inbound:
+            client_pid = client_by_ports.get((int(remote_port), int(local_port)))
+            pairing = f"; client PID {client_pid} of this accepted connection" if client_pid is not None else ""
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
                 detail=(f"connection to browser debug port from {remote_addr} ({state}); "
-                        f"covers remote clients of listeners bound to 0.0.0.0"),
-                risk=Risk.MEDIUM, flags=["debug_port_client", "inbound_debug_connection"], confidence=.65,
+                        f"covers remote clients of listeners bound to 0.0.0.0{pairing}"),
+                risk=Risk.MEDIUM,
+                flags=["debug_port_client", "inbound_debug_connection"]
+                      + (["debug_client_pairing"] if client_pid is not None else []),
+                confidence=.65,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
             process_name = process_info.get(pid, ("unknown.exe",))[0]
             loopback = _is_loopback(remote_addr)
+            server_pid, listener_matched = _pair_listener(remote_port, remote_addr)
+            if server_pid is not None:
+                detail = (f"PID {pid} is the client of PID {server_pid}'s debug port {remote_port} "
+                          f"({'loopback' if loopback else 'non-loopback'}, {state})")
+                if listener_matched is False:
+                    detail += "; listener carries no debugging flag (possible in-process CDP enablement)"
+                flags = ["debug_port_client", "debug_client_pairing"] \
+                    + ([] if loopback else ["non_loopback_debug_target"]) \
+                    + (["no_debug_port_flag"] if listener_matched is False else [])
+                # Same tiering as the listener rows: a declared-port pair is
+                # strong (0.65 loopback), a no-flag pair keeps the weak 0.45.
+                if listener_matched is False:
+                    confidence = .45
+                else:
+                    confidence = .65 if loopback else .5
+            else:
+                detail = (f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port "
+                          f"{remote_port} ({state}); listener owner not identified")
+                flags = ["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"])
+                confidence = .65 if loopback else .5
             actions.append((pid, process_name, Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
-                detail=(f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port {remote_port} ({state})"),
-                risk=Risk.MEDIUM,
-                flags=["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"]),
-                confidence=.65 if loopback else .5,
+                detail=detail, risk=Risk.MEDIUM, flags=flags, confidence=confidence,
             )))
         return actions
 
@@ -734,6 +786,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         hits = list(scanner.scan())
         stats = scanner.stats
         stats["bytes_unmapped"] = unmapped_bytes
+        # Scan-coverage accounting: read failures are already classified by
+        # page-state reason (paged-out/transition/demand-zero/unmapped); VAD
+        # ranges the layer would not map are unmapped too.
+        by_reason = dict(stats.get("bytes_unreadable_by_reason") or {})
+        by_reason["unmapped"] = by_reason.get("unmapped", 0) + unmapped_bytes
+        stats["bytes_unreadable_by_reason"] = by_reason
+        if getattr(self, "_coverage_stats", None) is None:
+            self._coverage_stats = []
+        self._coverage_stats.append(stats)
         read_bytes = lambda off, length: layer.read(off, length, pad=False)
         canary = getattr(self, "_canary", None)
         if canary is not None:
@@ -816,6 +877,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     vollog.error("Glasshouse option %s must be an integer; using default %d", option, default)
                     options[option] = default
             self._handle_walk_timeout = float(options["handle-walk-timeout"])
+            self._coverage_stats = []
             capture_ms = None
             raw_capture = self.config.get("image-capture-time")
             if raw_capture:
@@ -958,6 +1020,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             triage_hits_total, triage_errors_total)
                 vollog.info("Glasshouse stats transports: row_errors=%d (transport_row_errors; malformed matches skipped, run continued)",
                             len(transport_errors))
+                mib = 1024 * 1024
+                coverage = coverage_summary(getattr(self, "_coverage_stats", ()))
+                reasons = ", ".join(
+                    f"{name}={count / mib:.1f} MiB"
+                    for name, count in sorted(coverage["by_reason"].items())
+                ) or "no unreadable pages"
+                vollog.info("Glasshouse stats coverage: scanned %.1f MiB; %.1f MiB unreadable (%s)",
+                            coverage["scanned"] / mib, coverage["unreadable"] / mib, reasons)
             for record in handle_transport_rows(getattr(self, "_transport_matches", []),
                                                 getattr(self, "_transport_names", {}),
                                                 incomplete_pids=getattr(self, "_incomplete_walks", ()),
