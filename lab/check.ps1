@@ -51,7 +51,7 @@ if (-not $pythonCommand) {
 }
 
 if (-not (Get-Command VBoxManage.exe -ErrorAction SilentlyContinue)) {
-    $failures.Add("MISSING: VBoxManage.exe is not on PATH.")
+    $failures.Add("MISSING: VBoxManage.exe is not on PATH (install VirtualBox from virtualbox.org, or add its install folder to PATH).")
 } else {
     Write-Host "OK: VBoxManage.exe found."
 }

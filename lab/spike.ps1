@@ -77,9 +77,15 @@ try {
     $currentCriterion = "tool-discovery"
     $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
     $vbox = $vboxCommand.Source
-    $volCommand = Get-Command $Volatility -ErrorAction Stop
+    $volCommand = Get-Command $Volatility -ErrorAction SilentlyContinue
+    if (-not $volCommand) {
+        throw "SETUP MISSING: '$Volatility' not found on PATH. Install Volatility 3 (vol.exe) or pass -Volatility <path>."
+    }
     $vol = $volCommand.Source
-    $pythonCommand = Get-Command $Python -ErrorAction Stop
+    $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
+    if (-not $pythonCommand) {
+        throw "SETUP MISSING: '$Python' not found on PATH. Install Python or pass -Python <path> (on Windows the 'py' launcher is the usual default)."
+    }
     $pythonExe = $pythonCommand.Source
     $pluginPath = Join-Path $RepoRoot "plugins"
     $corePath = Join-Path $RunDir "mem.elf"
@@ -108,6 +114,11 @@ try {
     try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
     $guestUser = if ($credential.UserName.Contains("\")) { $credential.UserName.Split("\")[-1] } else { $credential.UserName }
+    # Keep the guest password off the VBoxManage command line: it would be
+    # readable in the host process list for the length of the run.  The temp
+    # file is deleted as soon as the guest job ends (see LAB_WINDOWS.md).
+    $passwordFile = Join-Path ([System.IO.Path]::GetTempPath()) ("glasshouse-guest-" + [Guid]::NewGuid().ToString("N") + ".tmp")
+    Set-Content -Path $passwordFile -Value $guestPassword -NoNewline
     $guestAgent = "$GuestRepoPath\demo\agent_session.py"
 
     # Run inside the Windows guest so the driver/browser are actually present
@@ -117,11 +128,12 @@ try {
     # evidence, not through a tagged argv.  -BrowserDebugPort is an opt-in
     # exception for exercising the netscan listener correlation.
     $currentCriterion = "guest-agent"
-    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $guestPassword, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
-        param($VBox, $VM, $GuestPy, $User, $Password, $Agent, $Url, $Hold, $Log, $DebugPort)
+    try {
+    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $passwordFile, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
+        param($VBox, $VM, $GuestPy, $User, $PasswordFile, $Agent, $Url, $Hold, $Log, $DebugPort)
         $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
         if ($DebugPort -gt 0) { $agentArgs += @("--browser-debug-port", $DebugPort) }
-        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --password $Password `
+        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --passwordfile $PasswordFile `
             --wait-exit --wait-stdout --wait-stderr -- $Agent @agentArgs 2>&1
         $code = $LASTEXITCODE
         $output | Out-File -FilePath $Log -Encoding utf8
@@ -135,6 +147,7 @@ try {
         throw "VirtualBox VM '$VmName' is not running; no guest process can be captured."
     }
     Invoke-LoggedNative -FilePath $vbox -Arguments @("debugvm", $VmName, "dumpvmcore", "--filename", $corePath) -LogPath (Join-Path $RunDir "dumpvmcore.log")
+    $captureIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
 
     $currentCriterion = "agent-completion"
     if ((Wait-Job -Job $agentJob -Timeout ($HoldSeconds + 120)) -eq $null) {
@@ -143,6 +156,9 @@ try {
     }
     Receive-Job $agentJob | Out-File -FilePath (Join-Path $RunDir "guest-agent-job.log") -Encoding utf8
     if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
+    } finally {
+        if ($passwordFile -and (Test-Path $passwordFile)) { Remove-Item $passwordFile -Force }
+    }
 
     $currentCriterion = "windows.info"
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.info") -LogPath (Join-Path $RunDir "windows-info.log")
@@ -150,6 +166,7 @@ try {
     Invoke-LoggedNative -FilePath $vol -Arguments @("-p", $pluginPath, "-f", $corePath, "windows.pslist") -LogPath (Join-Path $RunDir "windows-pslist.log")
     $currentCriterion = "glasshouse-run"
     $glasshouseArgs = @("-p", $pluginPath, "-f", $corePath, "glasshouse.controlplane.ControlPlane", "--jsonl", $jsonlPath, "--stats")
+    if ($captureIso) { $glasshouseArgs += @("--image-capture-time", $captureIso) }
     if ($canaryPath) { $glasshouseArgs += @("--canary-file", $canaryPath) }
     Invoke-LoggedNative -FilePath $vol -Arguments $glasshouseArgs -LogPath (Join-Path $RunDir "glasshouse.log")
 

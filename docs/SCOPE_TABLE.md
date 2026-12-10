@@ -1,0 +1,50 @@
+# Glasshouse — Supported / Not-covered scope table
+
+> **Status honesty:** every capability below is implemented and covered by the
+> synthetic test suite. None of it is Windows-validated until the lab run in
+> [`HUMAN_TASKS.md`](../HUMAN_TASKS.md) produces `results/run-<ts>/verdict.json`.
+> Confidence numbers are pre-run values.
+
+## Supported
+
+| Capability | What it delivers | State |
+|---|---|---|
+| CDP session recovery | commands, events, cookies (`Storage.getCookies`), response pairing, typed-PII leak flags | implemented, synthetic-suite covered |
+| Playwright call records | framework records with `file:line`; env/source-path leaks flagged | implemented, synthetic-suite covered |
+| MCP tool calls | `tools/call` records; argv/source-path leaks flagged | implemented, synthetic-suite covered |
+| Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports; **client↔listener pairing from TCP endpoint structures** (`TCP.debug_client` rows name both owners — "PID A is the client of PID B's debug port") | implemented; handle/net paths unvalidated on live Windows |
+| Scan coverage accounting | per-scan coverage line: `scanned X MiB; Y MiB unreadable (paged-out=…, transition=…, demand-zero=…, unmapped=…)` from the layer's own error taxonomy; `paged-out` pages can be recovered by attaching the pagefile as a swap layer (`--single-swap-locations`) | implemented (synthetic tests); reason taxonomy unvalidated on live Windows |
+| Attribution & selection | conservative role classification; kernel/PEB image-name cross-checks; parent-child evidence | implemented, synthetic-suite covered |
+| Sequence rules | process-relationship findings with confidence bounded per corroborating region | implemented, synthetic-suite covered |
+| YARA content triage | `yara.content_triage` hits labelled "TRIAGE SIGNAL ONLY — not evidence" | implemented; triage is never evidence |
+| Canary verification | salted digests prove planted values were recovered; the canary path is never published | implemented |
+| Redaction | on by default; `--no-redact` requires `--confirm-no-redact` | implemented |
+| Timesketch-compatible JSONL | `message`/`datetime`/`timestamp_desc` on every row (fallback chain below) | implemented; a real Timesketch import has not been performed |
+| Gecko/WebKit session identification | `-juggler-pipe`/`-juggler=PORT`, `-marionette`, `-start-debugger-server [port]`, their listeners, and pipe-name hints | identification only — protocol messages are not parsed |
+
+## Not covered — known evasions and limitations
+
+| Gap | Consequence | Kind |
+|---|---|---|
+| Renamed driver whose only link is a shared pipe | handle walks cover browser-shaped processes, their parents, and processes with real role evidence; a renamed binary reachable only through a pipe handle is outside the walk scope | **known evasion** |
+| Gecko/WebKit protocol carving (Marionette / WebDriver BiDi / Juggler) | Firefox-driven sessions are identified at the transport level and via controller-side Playwright/MCP records; browser-side messages are not parsed | scope limit |
+| Windows 10+ memory compression | idle browser pages may be compressed and read back as **unreadable — never "absent"**. Capture while the agent session is live (the lab harness does) | platform limitation |
+| Overwritten / paged-out bytes | same: unreadable is not absent | platform limitation |
+| Socket handle → port mapping | needs AFD internals; TCP transports stay `netscan`'s evidence | scope limit |
+| Proving which human acted | attributing actions to a person is out of scope | scope limit |
+| Post-session memory lifetime | residue survival after session end is planned as scenario RT-4, not yet measured | unmeasured |
+| Full TSF memory carve (UTF-16 secrets) | linger-in-memory secrets need low-anchor parser work, deferred by decision | deferred |
+
+## Timesketch `datetime` fallback chain
+
+The Timesketch importer requires `message`, `datetime` and `timestamp_desc` on
+every row, so rows without a recovered wall-clock time get a labelled
+fallback — never a disguised one:
+
+1. wall-clock time recovered from the protocol record (`timestamp_desc` says
+   "wall-clock time recovered from the protocol record"),
+2. the owning process's create time ("process create time used as fallback…"),
+3. the image capture time (`--image-capture-time`, which `lab/spike.ps1`
+   passes) ("image capture time used as fallback…"),
+4. otherwise `datetime` is omitted and `timestamp_desc` states the ordering is
+   memory-offset only.

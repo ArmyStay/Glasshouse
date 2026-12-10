@@ -37,7 +37,9 @@ explains everything in plain language.
 ## Phase 0 — Paperwork and environment (do this now, before anything else)
 
 1. [ ] **Email the contest organizers** (`contest@volatilityfoundation.org`) and ask for:
-   - the ICLA (the license agreement you must sign before submitting),
+   - the ICLA (the license agreement you must sign before submitting — the
+     contest rules require a signed copy with the entry and ask you to
+     request a copy *prior* to submitting),
    - the exact list of files they expect,
    - how they want the big memory sample delivered (link? size limit?),
    - the deadline in their time zone.

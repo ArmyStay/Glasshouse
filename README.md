@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 127 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
+> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 130 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
 
 ## The problem
 
@@ -70,7 +70,7 @@ The tool finds evidence, not verdicts. A recovered message proves an attempt; th
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only)
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only) · [Scope table](docs/SCOPE_TABLE.md)
 
 ## Safety
 

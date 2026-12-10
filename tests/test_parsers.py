@@ -271,3 +271,42 @@ def test_malformed_message_fields_are_guarded_not_crashed():
     assert weird2 is not None and weird2.detail == "headers="
     weird3 = cdp.parse({"id": 3, "method": "Network.setExtraHTTPHeaders", "params": {"headers": "x"}})
     assert weird3 is not None
+
+
+def test_classify_unreadable_reasons_match_the_layer_taxonomy():
+    from volatility3.framework import exceptions
+    from glasshouse.parsers.scan import classify_unreadable
+    assert classify_unreadable(exceptions.SwappedInvalidAddressException("l", 0, 12, 0x800, 42)) == "paged-out"
+    assert classify_unreadable(exceptions.PagedInvalidAddressException("l", 0, 12, 0)) == "demand-zero"
+    assert classify_unreadable(exceptions.PagedInvalidAddressException("l", 0, 12, 0x400)) == "transition"
+    assert classify_unreadable(exceptions.InvalidAddressException("l", 0)) == "unmapped"
+    assert classify_unreadable(ValueError("boom")) == "error"
+
+
+def test_scanner_counts_unreadable_bytes_by_reason():
+    from volatility3.framework import exceptions
+    from glasshouse.parsers.scan import MemoryScanner, Region
+
+    def read(off, length):
+        if off == 0:
+            raise exceptions.SwappedInvalidAddressException("l", off, 12, 0x800, 42)
+        if off == 4096:
+            raise exceptions.PagedInvalidAddressException("l", off, 12, 0)
+        raise exceptions.InvalidAddressException("l", off)
+
+    scanner = MemoryScanner(read, [Region(0, 3 * 4096)], chunk_size=4096, overlap=0)
+    list(scanner.scan())
+    assert scanner.stats["bytes_read_errors"] == 3 * 4096
+    assert scanner.stats["bytes_unreadable_by_reason"] == {
+        "paged-out": 4096, "demand-zero": 4096, "unmapped": 4096}
+
+
+def test_coverage_summary_aggregates_across_processes():
+    from glasshouse.parsers.scan import coverage_summary
+    totals = coverage_summary([
+        {"bytes_scanned": 100, "bytes_unreadable_by_reason": {"paged-out": 30, "unmapped": 10}},
+        {"bytes_scanned": 50, "bytes_unreadable_by_reason": {"paged-out": 20}},
+        {"bytes_scanned": 0},
+    ])
+    assert totals == {"scanned": 150, "unreadable": 60,
+                      "by_reason": {"paged-out": 50, "unmapped": 10}}

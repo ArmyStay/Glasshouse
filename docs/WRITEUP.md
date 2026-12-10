@@ -3,6 +3,16 @@
 *Contest write-up: motivation and why this should win. Keep this document
 tired-proof: read it top to bottom in ten minutes.*
 
+> **Scope — keep this the headline:** the core claim is CDP, Playwright and MCP
+> recovery from a Windows memory image. The Gecko/WebKit session
+> identification and the red/purple detection-coverage use case are secondary
+> capabilities: mention them, do not let them lead. The supported/not-covered
+> table (including the known evasion — a renamed driver reachable only through
+> a shared pipe) is [`docs/SCOPE_TABLE.md`](SCOPE_TABLE.md). Capture while the
+> agent is active: Windows 10+ memory compression can make idle browser pages
+> read back as unreadable (unreadable, never absent), and a judge must not
+> read a platform-level miss as a plugin miss.
+
 ## An agent did something nobody logged
 
 An AI agent ran overnight on a research workstation. Its task was modest:

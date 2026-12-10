@@ -174,3 +174,40 @@ def test_firefox_debugger_server_port_correlates_listener(monkeypatch):
     assert [r[2].method for r in rows] == ["TCP.debug_listener"]
     row = rows[0][2]
     assert row.confidence == 0.7 and "no_debug_port_flag" not in row.flags
+
+
+def test_client_endpoint_pairs_with_the_listener_owner(monkeypatch):
+    # Kernel socket pairing: the client row names BOTH owners —
+    # "PID A is the client of PID B's debug port" — instead of only saying
+    # that a listener exists.  Pairing is by TCP structures: the endpoint's
+    # RemotePort equals the listener's Port and the addresses are compatible.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(6104, 9222, 0, "LISTEN"), FakeEndpoint(4412, 51000, 9222, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {6104: ("chrome.exe", "chrome.exe --remote-debugging-port=9222")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {4412: ("python.exe", "driver")})
+    clients = [row for row in rows if row[2].method == "TCP.debug_client"]
+    assert len(clients) == 1
+    assert "PID 4412 is the client of PID 6104's debug port 9222" in clients[0][2].detail
+    assert "debug_client_pairing" in clients[0][2].flags
+    assert clients[0][2].confidence == 0.65
+
+
+def test_client_pair_to_flagless_listener_stays_weak(monkeypatch):
+    # Same pairing against a listener with no debugging flag (in-process CDP /
+    # Chrome 136+ default profile): the pair is still evidence of a live
+    # debug channel, but stays at the weak no_debug_port_flag tier.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(6104, 9222, 0, "LISTEN"), FakeEndpoint(4412, 51000, 9222, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {6104: ("chrome.exe", "chrome.exe")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {4412: ("python.exe", "driver")})
+    clients = [row for row in rows if row[2].method == "TCP.debug_client"]
+    assert len(clients) == 1
+    assert "PID 4412 is the client of PID 6104's debug port 9222" in clients[0][2].detail
+    assert "no_debug_port_flag" in clients[0][2].flags
+    assert clients[0][2].confidence == 0.45

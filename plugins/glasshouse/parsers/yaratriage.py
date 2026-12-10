@@ -87,7 +87,10 @@ class YaraTriage:
 
         Chunks overlap by ``overlap`` bytes so matches straddling a boundary
         are found; duplicate (offset, rule) hits from the overlap are dropped.
+        The overlap is clamped below the chunk size so tiny chunks still make
+        progress (a 64 KiB overlap with a 110-byte chunk must not stall).
         """
+        overlap = min(overlap, max(0, chunk_size - 1))
         results: List[Tuple[int, str, object]] = []
         seen: set = set()
         examined = 0
@@ -117,8 +120,6 @@ class YaraTriage:
                     results.append((offset, rule, region))
                 if position + len(data) >= end:
                     break
-                advance = len(data) - overlap
-                if advance <= 0:
-                    break
-                position += advance
+                # Always make progress: a short read must not stall the scan.
+                position += max(1, len(data) - overlap)
         return results

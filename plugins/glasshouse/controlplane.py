@@ -16,7 +16,7 @@ from volatility3.plugins.windows import cmdline, handles as win_handles, netscan
 from volatility3.framework.symbols.windows.extensions import network
 from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
 from volatility3.plugins.glasshouse.parsers import cdp, playwright
-from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region
+from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region, coverage_summary
 from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
 from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
 from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
@@ -49,13 +49,17 @@ HANDLE_WALK_SECONDS = 10.0
 YARA_TRIAGE_LABEL = "TRIAGE SIGNAL ONLY — not evidence of malicious activity; not protocol evidence"
 
 
-def timesketch_fields(record):
+def timesketch_fields(record, fallback_when=None, fallback_desc="process create time used as fallback; no wall-clock time recovered from the record"):
     """Timesketch-importable fields for one JSONL record.
 
-    Adds ``message``, ``datetime`` (ISO-8601, when a wall-clock time was
-    recovered) and ``timestamp_desc`` so the JSONL timeline imports into
-    Timesketch without further formatting.  Records without recovered
-    wall-clock times keep their honest ordering claim in ``timestamp_desc``.
+    Adds ``message``, ``datetime`` (ISO-8601, UTC) and ``timestamp_desc`` so
+    the JSONL timeline imports into Timesketch without further formatting.
+    The Timesketch importer requires ``message``/``datetime``/``timestamp_desc``
+    on every row, so records without a recovered wall-clock time fall back to
+    ``fallback_when`` (epoch ms — typically the owning process's create time,
+    else the image capture time) and say so in ``timestamp_desc``.  Without a
+    usable fallback ``datetime`` is omitted and the ordering claim stays
+    memory-offset only.
     """
     fields = {
         "message": sanitize_text(
@@ -63,23 +67,31 @@ def timesketch_fields(record):
             f"{record.get('action', '?')}: {record.get('method', '?')} "
             f"{record.get('target') or ''} risk={record.get('risk', '?')}"
         )[:512],
-        "timestamp_desc": ("wall-clock time recovered from the protocol record"
-                           if record.get("time") is not None
-                           else "no wall-clock time recovered; ordering is memory-offset only"),
     }
-    when = record.get("time")
-    if isinstance(when, bool):
-        when = None
-    elif isinstance(when, str):
+
+    def _epoch_ms(value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, str):
+            try:
+                value = float(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, (int, float)) else None
+
+    for value, desc in ((_epoch_ms(record.get("time")),
+                         "wall-clock time recovered from the protocol record"),
+                        (_epoch_ms(fallback_when), fallback_desc)):
+        if value is None:
+            continue
         try:
-            when = float(when.strip())
-        except ValueError:
-            when = None
-    if isinstance(when, (int, float)):
-        try:
-            fields["datetime"] = datetime.fromtimestamp(when / 1000, tz=timezone.utc).isoformat()
+            fields["datetime"] = datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat()
+            fields["timestamp_desc"] = desc
+            break
         except (TypeError, ValueError, OverflowError, OSError, ArithmeticError):
-            pass
+            continue
+    else:
+        fields["timestamp_desc"] = "no wall-clock time recovered; ordering is memory-offset only"
     return fields
 
 
@@ -169,6 +181,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
+            requirements.StringRequirement(name="image-capture-time", description="Image capture time (ISO-8601 or epoch ms); the Timesketch datetime fallback for rows without wall-clock times", optional=True),
             requirements.StringRequirement(name="canary-file", description="File with canary content to locate via salted hashes (verification; plaintext never reported)", optional=True),
             requirements.StringRequirement(name="canary-salt", description="Hex salt for canary digests (default: random per run, printed for verification)", optional=True),
             requirements.StringRequirement(name="yara-file", description="YARA rules for content triage only (triage signal, never protocol evidence)", optional=True),
@@ -375,8 +388,38 @@ class ControlPlane(interfaces.plugins.PluginInterface):
 
         correlated_ports = set(expected_ports)
         correlated_ports.update(port for pid, _address, port, matched in listeners if matched)
-        endpoints = [item for item in candidate_endpoints if item[4] in correlated_ports]
-        inbound = [item for item in inbound if item[2] in correlated_ports]
+        # A client pair is evidence even without a flag (in-process CDP enable
+        # leaves a listener and connections but no argv): unmatched browser
+        # listener ports join the filter and are scored at the
+        # no_debug_port_flag tier below.
+        unflagged_listener_ports = {port for pid, _address, port, matched in listeners if not matched}
+        endpoints = [item for item in candidate_endpoints
+                     if item[4] in correlated_ports or item[4] in unflagged_listener_ports]
+        inbound = [item for item in inbound
+                   if item[2] in correlated_ports or item[2] in unflagged_listener_ports]
+
+        def _addr_compatible(first, second):
+            if first is None or second is None:
+                return True
+            sa, sb = str(first), str(second)
+            return sa == sb or (_is_loopback(sa) and _is_loopback(sb))
+
+        # Pair each client endpoint with the browser listener it targets:
+        # remote_port == listener port, addresses compatible.  The pair names
+        # both owners ("PID A is the client of PID B's debug port") — the
+        # listener row alone only says a port exists.
+        listener_by_port = {}
+        for lpid, laddr, lport, lmatched in listeners:
+            listener_by_port.setdefault(int(lport), []).append((lpid, laddr, lmatched))
+
+        def _pair_listener(remote_port, remote_addr):
+            for lpid, laddr, lmatched in listener_by_port.get(int(remote_port), ()):
+                if _addr_compatible(laddr, remote_addr):
+                    return lpid, lmatched
+            return None, None
+
+        client_by_ports = {(int(local_port), int(remote_port)): pid
+                           for pid, _la, local_port, _ra, remote_port, _st in candidate_endpoints}
 
         actions = []
         for pid, address, port, matched in listeners:
@@ -396,23 +439,45 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 risk=Risk.MEDIUM, flags=flags, confidence=confidence,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in inbound:
+            client_pid = client_by_ports.get((int(remote_port), int(local_port)))
+            pairing = f"; client PID {client_pid} of this accepted connection" if client_pid is not None else ""
             actions.append((pid, browser_pids[pid][0], Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
                 detail=(f"connection to browser debug port from {remote_addr} ({state}); "
-                        f"covers remote clients of listeners bound to 0.0.0.0"),
-                risk=Risk.MEDIUM, flags=["debug_port_client", "inbound_debug_connection"], confidence=.65,
+                        f"covers remote clients of listeners bound to 0.0.0.0{pairing}"),
+                risk=Risk.MEDIUM,
+                flags=["debug_port_client", "inbound_debug_connection"]
+                      + (["debug_client_pairing"] if client_pid is not None else []),
+                confidence=.65,
             )))
         for pid, local_addr, local_port, remote_addr, remote_port, state in endpoints:
             process_name = process_info.get(pid, ("unknown.exe",))[0]
             loopback = _is_loopback(remote_addr)
+            server_pid, listener_matched = _pair_listener(remote_port, remote_addr)
+            if server_pid is not None:
+                detail = (f"PID {pid} is the client of PID {server_pid}'s debug port {remote_port} "
+                          f"({'loopback' if loopback else 'non-loopback'}, {state})")
+                if listener_matched is False:
+                    detail += "; listener carries no debugging flag (possible in-process CDP enablement)"
+                flags = ["debug_port_client", "debug_client_pairing"] \
+                    + ([] if loopback else ["non_loopback_debug_target"]) \
+                    + (["no_debug_port_flag"] if listener_matched is False else [])
+                # Same tiering as the listener rows: a declared-port pair is
+                # strong (0.65 loopback), a no-flag pair keeps the weak 0.45.
+                if listener_matched is False:
+                    confidence = .45
+                else:
+                    confidence = .65 if loopback else .5
+            else:
+                detail = (f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port "
+                          f"{remote_port} ({state}); listener owner not identified")
+                flags = ["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"])
+                confidence = .65 if loopback else .5
             actions.append((pid, process_name, Action(
                 "network", "observation", "TCP.debug_client", Kind.NETWORK,
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
-                detail=(f"{'loopback' if loopback else 'non-loopback'} connection to browser debug port {remote_port} ({state})"),
-                risk=Risk.MEDIUM,
-                flags=["debug_port_client"] + ([] if loopback else ["non_loopback_debug_target"]),
-                confidence=.65 if loopback else .5,
+                detail=detail, risk=Risk.MEDIUM, flags=flags, confidence=confidence,
             )))
         return actions
 
@@ -721,6 +786,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         hits = list(scanner.scan())
         stats = scanner.stats
         stats["bytes_unmapped"] = unmapped_bytes
+        # Scan-coverage accounting: read failures are already classified by
+        # page-state reason (paged-out/transition/demand-zero/unmapped); VAD
+        # ranges the layer would not map are unmapped too.
+        by_reason = dict(stats.get("bytes_unreadable_by_reason") or {})
+        by_reason["unmapped"] = by_reason.get("unmapped", 0) + unmapped_bytes
+        stats["bytes_unreadable_by_reason"] = by_reason
+        if getattr(self, "_coverage_stats", None) is None:
+            self._coverage_stats = []
+        self._coverage_stats.append(stats)
         read_bytes = lambda off, length: layer.read(off, length, pad=False)
         canary = getattr(self, "_canary", None)
         if canary is not None:
@@ -803,6 +877,19 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     vollog.error("Glasshouse option %s must be an integer; using default %d", option, default)
                     options[option] = default
             self._handle_walk_timeout = float(options["handle-walk-timeout"])
+            self._coverage_stats = []
+            capture_ms = None
+            raw_capture = self.config.get("image-capture-time")
+            if raw_capture:
+                text = str(raw_capture).strip()
+                try:
+                    capture_ms = float(text)
+                except ValueError:
+                    try:
+                        capture_ms = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000.0
+                    except ValueError:
+                        vollog.warning("Glasshouse image-capture-time %r is not ISO-8601 or epoch ms; rows without wall-clock times fall back to process create times only",
+                                       raw_capture)
             all_records = []
             evidence_records = []
             collected = []
@@ -837,6 +924,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
+            # Per-process create times: the Timesketch datetime fallback for
+            # rows whose records carry no wall-clock time (the importer
+            # requires datetime on every row).
+            create_ms_by_pid = {}
+            for _proc, pid, *_rest in candidates:
+                try:
+                    create_ms_by_pid[pid] = _proc.get_create_time().timestamp() * 1000.0
+                except Exception:
+                    pass
             stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
             parser_exceptions = 0
             triage_hits_total = 0
@@ -924,6 +1020,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             triage_hits_total, triage_errors_total)
                 vollog.info("Glasshouse stats transports: row_errors=%d (transport_row_errors; malformed matches skipped, run continued)",
                             len(transport_errors))
+                mib = 1024 * 1024
+                coverage = coverage_summary(getattr(self, "_coverage_stats", ()))
+                reasons = ", ".join(
+                    f"{name}={count / mib:.1f} MiB"
+                    for name, count in sorted(coverage["by_reason"].items())
+                ) or "no unreadable pages"
+                vollog.info("Glasshouse stats coverage: scanned %.1f MiB; %.1f MiB unreadable (%s)",
+                            coverage["scanned"] / mib, coverage["unreadable"] / mib, reasons)
             for record in handle_transport_rows(getattr(self, "_transport_matches", []),
                                                 getattr(self, "_transport_names", {}),
                                                 incomplete_pids=getattr(self, "_incomplete_walks", ()),
@@ -971,7 +1075,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                                      "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}) + "\n")
                         for record in all_records:
                             payload = dict(record)
-                            payload.update(timesketch_fields(record))
+                            created = create_ms_by_pid.get(record.get("pid"))
+                            payload.update(timesketch_fields(
+                                record,
+                                fallback_when=created if created is not None else capture_ms,
+                                fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record"
+                                               if created is not None
+                                               else "image capture time used as fallback; no wall-clock time recovered from the record")))
                             output.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
                 except (OSError, TypeError) as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)
