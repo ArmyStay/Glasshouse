@@ -7,6 +7,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $failures = [System.Collections.Generic.List[string]]::new()
+$pythonUsable = $false
 
 if ($SelfCheck) {
     # Prove the adapter still loads WITHOUT an image: import volatility3,
@@ -30,10 +31,21 @@ $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
 if (-not $pythonCommand) {
     $failures.Add("MISSING: Python executable '$Python' was not found.")
 } else {
-    $version = & $pythonCommand.Source -c "import volatility3, volatility3.framework; from importlib.metadata import version; print(version('volatility3'))" 2>$null
-    if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "2.28.2") {
-        $failures.Add("MISSING: Python cannot import volatility3 distribution 2.28.2 (the PyPI package version corresponding to Volatility 3 framework 2.28.2).")
+    $versionOutput = $null
+    $versionExitCode = 1
+    $versionError = $null
+    try {
+        $versionOutput = & $pythonCommand.Source -c "import volatility3, volatility3.framework; from importlib.metadata import version; print(version('volatility3'))" 2>$null
+        $versionExitCode = $LASTEXITCODE
+    } catch {
+        $versionError = $_.Exception.Message
+    }
+    $version = ($versionOutput | Out-String).Trim()
+    if ($versionExitCode -ne 0 -or $version -ne "2.28.2") {
+        $detail = if ($versionError) { " $versionError" } else { "" }
+        $failures.Add("MISSING: Python cannot import volatility3 distribution 2.28.2 (the PyPI package version corresponding to Volatility 3 framework 2.28.2).$detail")
     } else {
+        $pythonUsable = $true
         Write-Host "OK: volatility3 2.28.2 importable (Volatility 3 framework release 2.28.2)."
     }
 }
@@ -55,7 +67,7 @@ try {
     if ($listener) { $listener.Stop() }
 }
 
-if ($pythonCommand) {
+if ($pythonUsable) {
     $symbols = & $pythonCommand.Source -c "from volatility3.framework import constants; import os; print(os.path.join(constants.CACHE_PATH, 'symbols', 'windows'))" 2>$null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $symbols)) {
         if ($AllowColdSymbols) {
