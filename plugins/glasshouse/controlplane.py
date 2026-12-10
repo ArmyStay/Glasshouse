@@ -49,13 +49,17 @@ HANDLE_WALK_SECONDS = 10.0
 YARA_TRIAGE_LABEL = "TRIAGE SIGNAL ONLY — not evidence of malicious activity; not protocol evidence"
 
 
-def timesketch_fields(record):
+def timesketch_fields(record, fallback_when=None, fallback_desc="process create time used as fallback; no wall-clock time recovered from the record"):
     """Timesketch-importable fields for one JSONL record.
 
-    Adds ``message``, ``datetime`` (ISO-8601, when a wall-clock time was
-    recovered) and ``timestamp_desc`` so the JSONL timeline imports into
-    Timesketch without further formatting.  Records without recovered
-    wall-clock times keep their honest ordering claim in ``timestamp_desc``.
+    Adds ``message``, ``datetime`` (ISO-8601, UTC) and ``timestamp_desc`` so
+    the JSONL timeline imports into Timesketch without further formatting.
+    The Timesketch importer requires ``message``/``datetime``/``timestamp_desc``
+    on every row, so records without a recovered wall-clock time fall back to
+    ``fallback_when`` (epoch ms — typically the owning process's create time,
+    else the image capture time) and say so in ``timestamp_desc``.  Without a
+    usable fallback ``datetime`` is omitted and the ordering claim stays
+    memory-offset only.
     """
     fields = {
         "message": sanitize_text(
@@ -63,23 +67,31 @@ def timesketch_fields(record):
             f"{record.get('action', '?')}: {record.get('method', '?')} "
             f"{record.get('target') or ''} risk={record.get('risk', '?')}"
         )[:512],
-        "timestamp_desc": ("wall-clock time recovered from the protocol record"
-                           if record.get("time") is not None
-                           else "no wall-clock time recovered; ordering is memory-offset only"),
     }
-    when = record.get("time")
-    if isinstance(when, bool):
-        when = None
-    elif isinstance(when, str):
+
+    def _epoch_ms(value):
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, str):
+            try:
+                value = float(value.strip())
+            except ValueError:
+                return None
+        return value if isinstance(value, (int, float)) else None
+
+    for value, desc in ((_epoch_ms(record.get("time")),
+                         "wall-clock time recovered from the protocol record"),
+                        (_epoch_ms(fallback_when), fallback_desc)):
+        if value is None:
+            continue
         try:
-            when = float(when.strip())
-        except ValueError:
-            when = None
-    if isinstance(when, (int, float)):
-        try:
-            fields["datetime"] = datetime.fromtimestamp(when / 1000, tz=timezone.utc).isoformat()
+            fields["datetime"] = datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat()
+            fields["timestamp_desc"] = desc
+            break
         except (TypeError, ValueError, OverflowError, OSError, ArithmeticError):
-            pass
+            continue
+    else:
+        fields["timestamp_desc"] = "no wall-clock time recovered; ordering is memory-offset only"
     return fields
 
 
@@ -169,6 +181,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
+            requirements.StringRequirement(name="image-capture-time", description="Image capture time (ISO-8601 or epoch ms); the Timesketch datetime fallback for rows without wall-clock times", optional=True),
             requirements.StringRequirement(name="canary-file", description="File with canary content to locate via salted hashes (verification; plaintext never reported)", optional=True),
             requirements.StringRequirement(name="canary-salt", description="Hex salt for canary digests (default: random per run, printed for verification)", optional=True),
             requirements.StringRequirement(name="yara-file", description="YARA rules for content triage only (triage signal, never protocol evidence)", optional=True),
@@ -803,6 +816,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     vollog.error("Glasshouse option %s must be an integer; using default %d", option, default)
                     options[option] = default
             self._handle_walk_timeout = float(options["handle-walk-timeout"])
+            capture_ms = None
+            raw_capture = self.config.get("image-capture-time")
+            if raw_capture:
+                text = str(raw_capture).strip()
+                try:
+                    capture_ms = float(text)
+                except ValueError:
+                    try:
+                        capture_ms = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000.0
+                    except ValueError:
+                        vollog.warning("Glasshouse image-capture-time %r is not ISO-8601 or epoch ms; rows without wall-clock times fall back to process create times only",
+                                       raw_capture)
             all_records = []
             evidence_records = []
             collected = []
@@ -837,6 +862,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             candidates = list(self._candidates())
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
+            # Per-process create times: the Timesketch datetime fallback for
+            # rows whose records carry no wall-clock time (the importer
+            # requires datetime on every row).
+            create_ms_by_pid = {}
+            for _proc, pid, *_rest in candidates:
+                try:
+                    create_ms_by_pid[pid] = _proc.get_create_time().timestamp() * 1000.0
+                except Exception:
+                    pass
             stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
             parser_exceptions = 0
             triage_hits_total = 0
@@ -971,7 +1005,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                                      "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}) + "\n")
                         for record in all_records:
                             payload = dict(record)
-                            payload.update(timesketch_fields(record))
+                            created = create_ms_by_pid.get(record.get("pid"))
+                            payload.update(timesketch_fields(
+                                record,
+                                fallback_when=created if created is not None else capture_ms,
+                                fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record"
+                                               if created is not None
+                                               else "image capture time used as fallback; no wall-clock time recovered from the record")))
                             output.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
                 except (OSError, TypeError) as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)

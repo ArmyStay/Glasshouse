@@ -122,3 +122,15 @@ A successful validation report should include:
 ## 7. Clean up
 
 Keep the original image read-only and access-controlled. Store working copies separately. When no longer needed, securely remove the memory image, derived JSONL, VM snapshot, and any temporary files according to your data-handling policy. Never commit `.elf`, `.dmp`, `.vmem`, `.mem`, or JSONL evidence files; the repository `.gitignore` excludes common forms.
+
+## Notes
+
+- **Capture timing:** capture while the agent session is live. Windows 10+
+  memory compression can make idle browser pages unreadable, and session
+  residue decays with time; `spike.ps1` captures mid-session by design.
+- **Guest password handling:** the guest password is never placed on a
+  `VBoxManage` command line (where it would be visible in the host process
+  list for the length of the run). It is held in a per-run temp file
+  (`%TEMP%\glasshouse-guest-*.tmp`) for the lifetime of the guest job and
+  deleted as soon as the job ends. Treat the run directory as sensitive
+  evidence regardless.

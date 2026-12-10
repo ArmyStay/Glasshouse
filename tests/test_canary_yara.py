@@ -177,3 +177,16 @@ def test_plugin_runs_canary_and_yara_and_pairs_responses(monkeypatch):
     assert triage_hits and triage_hits[0].action.target == "evil_pattern"
     navigations = [h for h in hits if h.action.method == "Page.navigate"]
     assert navigations and "yara_content_corroborated" in navigations[0].action.flags
+
+
+def test_yara_triage_tiny_chunk_still_finds_boundary_match():
+    # Regression: the 64 KiB default overlap with a tiny chunk made the scan
+    # advance backwards (advance <= 0 -> break), so only the first chunk was
+    # examined and a chunk-boundary hit read as "missed".  That chunk/overlap
+    # combination never occurs in real use (1 MiB chunks, 64 KiB overlap);
+    # the overlap is now clamped below the chunk size.
+    triage = YaraTriage(_StubRules(), source_label="stub")
+    blob = b"." * 108 + b"EVIL" + b"." * 20  # EVIL straddles the 110-byte boundary
+    region = Region(0, len(blob))
+    results = triage.triage_regions(lambda o, n: blob[o:o + n], [region], chunk_size=110)
+    assert [item[0] for item in results] == [108]
