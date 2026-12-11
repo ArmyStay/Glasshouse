@@ -135,6 +135,8 @@ def classify_process(
 
     has_debug_port = "--remote-debugging-port" in lower
     has_debug_pipe = "--remote-debugging-pipe" in lower
+    if re.search(r"--remote-debugging-pipe=cbor(?:\s|$)", lower):
+        evidence.append("binary_cbor_transport_not_carved")
     # Gecko/WebKit automation transports: Playwright drives its Firefox build
     # over Juggler (-juggler-pipe / -juggler=PORT) and its WebKit build over
     # --inspector-pipe; stock Firefox uses -marionette (geckodriver) or

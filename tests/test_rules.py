@@ -26,7 +26,7 @@ def test_possible_cross_origin_activity_emits_evidence_and_caveat():
 
 
 def test_wall_time_sequence_finds_new_origin_after_sensitive_read():
-    nav = record(8, 0x100, "Page.goto", Kind.NAVIGATE, "https://portal.example/")
+    nav = record(8, 0x100, "Page.goto", Kind.NAVIGATE, "https://portal.example/", framework="playwright")
     nav.action.timestamp_ms = 1000
     read = record(8, 0x200, "BrowserContext.cookies", Kind.READ_COOKIES, framework="playwright")
     read.action.timestamp_ms = 2000

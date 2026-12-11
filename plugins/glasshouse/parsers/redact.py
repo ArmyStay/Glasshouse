@@ -97,7 +97,7 @@ _INLINE_SECRET_PAIR = re.compile(
     r"(?i)([?&#\s])(" + _SECRET_KEY + r")=([^&#,;{}\"'<>\r\n]{1,512})"
 )
 
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 _CONTROL_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
@@ -110,7 +110,7 @@ def sanitize_text(text: str) -> str:
     """
     if not text or not _CONTROL_RE.search(text):
         return text
-    return _CONTROL_RE.sub(lambda m: _CONTROL_ESCAPES.get(m.group(0), "\\x%02x" % ord(m.group(0))), text)
+    return _CONTROL_RE.sub(lambda m: _CONTROL_ESCAPES.get(m.group(0), ("\\x%02x" if ord(m.group(0)) <= 255 else "\\u%04x") % ord(m.group(0))), text)
 
 
 def _luhn(digits: str) -> bool:
@@ -272,3 +272,15 @@ def cookie_names(cookies: object) -> str:
             elif isinstance(item, str):
                 names.append(item.split("=", 1)[0])
     return ", ".join(names)
+
+
+def redact_script(value: object, enabled: bool = True) -> str:
+    """Scripts can encode secrets in arbitrary syntax; never publish them by default."""
+    text = str(value)
+    return "[REDACTED:script]" if enabled and text else sanitize_text(text)
+
+def redact_key(value: object, enabled: bool = True) -> str:
+    """Keep navigation keys only; printable keys can reconstruct credentials."""
+    text = str(value)
+    safe = {"Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Shift", "Control", "Alt", "Meta"}
+    return sanitize_text(text) if not enabled or text in safe or not text else "[REDACTED:key]"

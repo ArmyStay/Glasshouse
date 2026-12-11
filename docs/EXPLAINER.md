@@ -94,7 +94,7 @@ is safe to show a class or put in a report.
 
 ## 6. What is already done
 
-- The tool is **written and tested**: 107 automated checks run in a few
+- The tool is **written and tested**: automated checks run in a few
   seconds and all pass, on three different versions of Python.
 - It understands three "remote control" languages for browsers (CDP,
   Playwright, and MCP — the common ways AI tools drive browsers).
@@ -140,7 +140,7 @@ submit to the Volatility Plugin Contest before the deadline.
 > nothing to say. Second, it never overclaims: it separates what it *saw*
 > from what it *guesses*, and says which is which.
 >
-> What's done: the tool, 107 passing tests, several expert reviews with every
+> What's done: the tool, passing tests, several expert reviews with every
 > bug fixed, and the write-up. What remains: the final real-Windows test run
 > and submitting to the Volatility Plugin Contest."
 

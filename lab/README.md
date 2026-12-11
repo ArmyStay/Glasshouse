@@ -39,3 +39,19 @@ The script prompts for the guest's Windows account used by `VBoxManage guestcont
 Each invocation creates `results/run-<timestamp>/` with `mem.elf`, `glasshouse.jsonl`, `SUMMARY.md`, and console/Volatility/guest/canary logs. Treat the directory as sensitive forensic evidence. It is ignored by Git; do not attach private memory images to a public issue or PR.
 
 The first run may fail because host/guest networking, Guest Additions, symbols, or Windows symbols are not ready. Read the one-line preflight failures and logs in the run directory. A run directory proves that the workflow executed, not that Glasshouse recovered actions: inspect JSONL and scanner stats. A negative result is not proof the activity never happened. The generated sample is still not validated until the commands run successfully on a real Windows VM.
+
+### Pipe-name investigation (Windows)
+
+`node lab/pipe_probe.js 120` starts a Node parent and child with three piped
+standard streams and prints their PIDs. Capture RAM while both are alive, then
+use Volatility `windows.handles` for each PID and record the observed object
+names and object addresses. Compare the decimal PID in any `uv\\...-PID`
+name to the printed parent and child PIDs. Repeat with the exact Node and
+Windows versions in the demo. **No pipe-name-to-creator attribution is enabled
+by this experiment.** Names are attacker-controlled, may be absent, may differ
+by runtime/version, and PIDs can be reused; a match is at most a lead.
+
+Source inspection of libuv's `src/win/pipe.c` confirms that one implementation
+of `uv__unique_pipe_name` formats a numeric suffix with
+`GetCurrentProcessId()`. This is not evidence that a particular memory image
+contains that name, or that Windows `CreatePipe` uses a particular format.

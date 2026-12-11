@@ -28,6 +28,31 @@ from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
 
 
+def _unique_process_generations(rows):
+    """Exclude ambiguous pool hits where PID-only joins would conflate lifetimes."""
+    groups = {}
+    for proc, alive in rows:
+        try:
+            groups.setdefault(int(proc.UniqueProcessId), []).append((proc, alive))
+        except Exception:
+            continue
+    safe = []
+    for pid, group in groups.items():
+        live = [item for item in group if item[1]]
+        chosen = live if live else group
+        if len(chosen) == 1:
+            safe.extend(chosen)
+        if len(group) > 1:
+            vollog.warning("Glasshouse PID %d has %d process generations; ambiguous pool remnants excluded", pid, len(group))
+    return safe
+
+
+def _valid_parent_lifetime(parent_created, child_created, parent_exit=None):
+    if parent_created is None or child_created is None or parent_created > child_created:
+        return False
+    return parent_exit is None or parent_exit <= 0 or parent_exit >= child_created
+
+
 def aggregate_hits(hits, all_hits=False):
     """Group duplicate actions by default, or retain every hit/offset on request."""
     if all_hits:
@@ -206,7 +231,7 @@ def handle_transport_rows(matches, names, incomplete_pids=(), errors=None, walk_
                 vollog.warning("Glasshouse skipped transport match with no refs (%s)",
                                getattr(match, "kind", "?"))
                 continue
-            anchor = next((ref for ref in refs if ref.pid not in ()), refs[0])
+            anchor = refs[0]
             detail = match.detail
             flags = list(match.flags)
             if walk_partial or any(ref.pid in incomplete for ref in refs):
@@ -312,6 +337,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             except Exception as exc:
                 vollog.warning("Glasshouse psscan unavailable (%s); terminated processes not enumerated", type(exc).__name__)
 
+        # PID-only downstream joins cannot distinguish multiple EPROCESS
+        # generations. Retain the live process, but suppress colliding pool
+        # remnants; when only ghosts collide, suppress all rather than join
+        # unrelated process, handle and socket evidence.
+        rows = _unique_process_generations(rows)
         process_rows = []
         by_pid = {}
         children = {}
@@ -340,14 +370,35 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 created_ms = proc.get_create_time().timestamp() * 1000.0
             except Exception:
                 created_ms = None
-            self._proc_meta[pid] = (name, parent_pid, created_ms)
+            self._proc_meta.setdefault(pid, (name, parent_pid, created_ms))
             if not alive:
                 psscan_only_pids.add(pid)
             row = (proc, pid, name, command, parent_pid)
             process_rows.append(row)
             by_pid.setdefault(pid, row)
-            if parent_pid is not None:
+
+        # Parent PID is not an identity. Require temporal compatibility and
+        # suppress unverifiable relationships rather than joining generations.
+        safe_process_rows = []
+        for proc, pid, name, command, parent_pid in process_rows:
+            parent = by_pid.get(parent_pid)
+            child_time = self._proc_meta[pid][2]
+            parent_time = self._proc_meta.get(parent_pid, (None, None, None))[2]
+            parent_exit = None
+            if parent:
+                try:
+                    parent_exit = parent[0].get_exit_time().timestamp() * 1000.0
+                except Exception:
+                    pass
+            valid = bool(parent and parent_pid != pid and
+                         _valid_parent_lifetime(parent_time, child_time, parent_exit))
+            if valid:
                 children.setdefault(parent_pid, []).append((name, command))
+            else:
+                parent_pid = None
+            safe_process_rows.append((proc, pid, name, command, parent_pid))
+        process_rows = safe_process_rows
+        by_pid = {row[1]: row for row in process_rows}
 
         handle_matches, kernel_signals = self._resolve_transports(
             self._transport_walk_rows(process_rows, by_pid, children, scope))
@@ -838,6 +889,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         vad_error_bytes = 0
         vad_error_unknown_sizes = 0
         unmapped_bytes = 0
+        commit_charge_bytes = 0
+        commit_unknown_vads = 0
         while True:
             try:
                 vad = next(vad_iter)
@@ -876,6 +929,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 except Exception:
                     vad_error_unknown_sizes += 1
                 continue
+            # VAD commit charge is an aggregate, not a page map. Preserve it
+            # separately; do not divide scanned bytes by it or infer which
+            # individual gaps were committed.
+            if private or self.config.get("include_shared", False):
+                try:
+                    charge = int(vad.get_commit_charge()) * 4096
+                    if not 0 <= charge <= size:
+                        raise ValueError("invalid VAD commit charge")
+                    commit_charge_bytes += charge
+                except Exception:
+                    commit_unknown_vads += 1
             # Scan only mapped ranges: layer.read(..., pad=True) would
             # zero-fill unmapped and paged-out pages and count them as
             # scanned (huge reserved VADs could waste gigabytes on padding).
@@ -912,11 +976,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         hits = list(scanner.scan())
         stats = scanner.stats
         stats["bytes_unmapped"] = unmapped_bytes
+        stats["vad_commit_charge_bytes"] = commit_charge_bytes
+        stats["vad_commit_unknown_vads"] = commit_unknown_vads
         # Scan-coverage accounting: read failures are already classified by
         # page-state reason (paged-out/transition/demand-zero/unmapped); VAD
         # ranges the layer would not map are unmapped too.
         by_reason = dict(stats.get("bytes_unreadable_by_reason") or {})
-        by_reason["unmapped"] = by_reason.get("unmapped", 0) + unmapped_bytes
+        by_reason["mapping_gap_unknown"] = by_reason.get("mapping_gap_unknown", 0) + unmapped_bytes
         stats["bytes_unreadable_by_reason"] = by_reason
         stats["script_maps"] = [(start, path) for path, start in script_maps.items()]
         if getattr(self, "_coverage_stats", None) is None:
@@ -1083,6 +1149,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 # co-location can disappear with them.  Every hit is kept —
                 # an unexpected Action shape is flagged, never fatal.
                 for hit in hits:
+                    if re.search(r"--type(?:=|\s+)renderer(?:\s|$)", command or "", re.I):
+                        hit.action.confidence = min(hit.action.confidence, 0.3)
+                        hit.action.add_flag("renderer_content_may_be_untrusted")
                     try:
                         self._annotate_hit(hit)
                     except Exception as exc:
@@ -1092,7 +1161,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             pass
                         vollog.warning("Glasshouse hit annotation failed (%s); hit kept", type(exc).__name__)
                     try:
-                        evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
+                        if "renderer_content_may_be_untrusted" not in hit.action.flags:
+                            evidence_records.append(EvidenceRecord(pid, name, hit.offset, hit.action, hit.region))
                     except Exception as exc:
                         vollog.warning("Glasshouse hit kept out of rule evidence (%s)", type(exc).__name__)
                 collected.append((pid, name, role, role_evidence, hits))
@@ -1226,7 +1296,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "confidence": 1.0, "corroboration": [],
                     "coverage": {"scanned_bytes": cov["scanned_bytes"],
                                  "unreadable_bytes": cov["unreadable_bytes"],
-                                 "by_reason": cov["by_reason"]}})
+                                 "by_reason": cov["by_reason"],
+                                 "vad_commit_charge_bytes": cov["vad_commit_charge_bytes"],
+                                 "vad_commit_unknown_vads": cov["vad_commit_unknown_vads"],
+                                 "truncated_regions": cov["truncated_regions"]}})
 
             rule_span = options["rule-span-mb"] * 1024 * 1024
             findings = []

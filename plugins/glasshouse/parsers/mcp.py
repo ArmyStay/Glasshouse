@@ -13,7 +13,7 @@ import re
 from typing import Any, Iterable, List, Optional, Tuple
 
 from .model import Action, Kind, Risk
-from .redact import redact_text, redact_typed, redact_url, sanitize_text
+from .redact import redact_text, redact_typed, redact_url, sanitize_text, redact_script, redact_key
 from . import cdp
 
 NAME = "mcp"
@@ -25,6 +25,7 @@ _TOOL_KIND = {
     "navigate": (Kind.NAVIGATE, Risk.LOW),
     "click": (Kind.CLICK, Risk.LOW),
     "type": (Kind.TYPE, Risk.MEDIUM),
+    "press_key": (Kind.TYPE, Risk.MEDIUM),
     "fill_form": (Kind.TYPE, Risk.MEDIUM),
     "fill": (Kind.TYPE, Risk.MEDIUM),
     "handle_dialog": (Kind.TYPE, Risk.LOW),
@@ -59,7 +60,7 @@ def parse(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
     kind, risk = _TOOL_KIND.get(_normalize_tool(tool), (Kind.OTHER, Risk.INFO))
     message_id = obj.get("id") if isinstance(obj.get("id"), int) and not isinstance(obj.get("id"), bool) else None
 
-    element = arguments.get("element") or arguments.get("selector") or ""
+    element = arguments.get("element") or arguments.get("target") or arguments.get("selector") or ""
     ref = arguments.get("ref") or ""
     target_parts = []
     if element:
@@ -72,11 +73,13 @@ def parse(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
     if kind == Kind.NAVIGATE and isinstance(arguments.get("url"), str):
         target = redact_url(arguments["url"], redact) if redact else sanitize_text(arguments["url"])
     elif kind == Kind.TYPE:
+        if _normalize_tool(tool) == "press_key":
+            detail = redact_key(arguments.get("key", ""), redact)
         typed = arguments.get("text") or arguments.get("value") or ""
         if typed:
             detail = redact_typed(str(typed), str(element) + " " + str(arguments.get("name", "")), redact) if redact else sanitize_text(str(typed))
     elif kind == Kind.EVALUATE and isinstance(arguments.get("function"), str):
-        detail = redact_text(arguments["function"], redact) if redact else sanitize_text(arguments["function"])
+        detail = redact_script(arguments["function"], redact)
     elif arguments:
         shown = []
         for key, value in sorted(arguments.items()):
@@ -90,7 +93,7 @@ def parse(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
                     flags=["agent_intent", "mcp_tool_call"], session="mcp",
                     message_id=message_id, confidence=0.9)
     if kind == Kind.EVALUATE:
-        cdp.add_sensitive_js_flags(action, detail)
+        cdp.add_sensitive_js_flags(action, arguments.get("function", ""))
     if kind == Kind.UPLOAD:
         action.add_flag("file_upload", Risk.HIGH)
     wall_time = arguments.get("wallTime") if isinstance(arguments, dict) else None
@@ -109,6 +112,7 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
     answering "which click was the agent's".  Only timestamped, same-kind,
     nearest pairs within ``window_ms`` are linked; this is a heuristic lead.
     """
+    records = list(records)
     tool_calls = [r for r in records if r.action.framework == "mcp" and r.action.timestamp_ms is not None]
     protocol = [r for r in records
                 if r.action.framework in ("playwright", "cdp")
@@ -135,4 +139,19 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
                 (match.action.detail + "; " if match.action.detail else "") + "agent tool " + call.action.method + " " + call.action.target
             )[:512]
         pairs.append((call, match))
+    # Exact navigation target is a useful lead when MCP has no wall clock,
+    # but equality is not proof of execution (nor proof of ordering).
+    for call in records:
+        a = call.action
+        if a.framework != "mcp" or a.timestamp_ms is not None or a.kind != Kind.NAVIGATE or not a.target:
+            continue
+        candidates = [r for r in records if r.pid == call.pid and r.action.framework in ("playwright", "cdp")
+                      and r.action.direction != "response" and r.action.kind == Kind.NAVIGATE
+                      and r.action.target == a.target and id(r) not in used]
+        if len(candidates) == 1:
+            match = candidates[0]
+            used.add(id(match))
+            a.add_flag("possible_agent_intent_exact_target")
+            match.action.add_flag("possible_agent_intent_exact_target")
+            pairs.append((call, match))
     return pairs

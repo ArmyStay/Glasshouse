@@ -56,7 +56,7 @@ def test_sensitive_eval_flags_and_wall_time():
     action = cdp.parse({"id": 2, "method": "Runtime.evaluate", "params": {"expression": "document.cookie"}})
     assert action and action.risk is Risk.HIGH and "cookie_access" in action.flags
     action = cdp.parse({"id": 3, "method": "Runtime.callFunctionOn", "params": {"functionDeclaration": "function(){ return document.cookie }"}})
-    assert action and "document.cookie" in action.detail and "cookie_access" in action.flags
+    assert action and action.detail == "[REDACTED:script]" and "cookie_access" in action.flags
     target = cdp.parse({"method": "Target.attachedToTarget", "params": {"targetInfo": {"type": "page", "url": "https://example.test"}}})
     assert target and target.target == "https://example.test" and target.detail == "page"
     headers = cdp.parse({"id": 4, "method": "Network.setExtraHTTPHeaders", "params": {"headers": {"Authorization": "super-secret", "X-Demo": "ok"}}})

@@ -123,3 +123,36 @@ def test_image_from_command_recovers_argv0_and_basenames():
     assert image_from_command('"C:\\tools\\my agent\\agent.exe" --run') == "agent.exe"
     assert image_from_command("python.exe run_agent.py") == "python.exe"
     assert image_from_command("") == ""
+
+
+def test_commit_charge_is_separate_from_unknown_mapping_gap(monkeypatch):
+    from volatility3.plugins.glasshouse.parsers.scan import coverage_record
+    vad = FakeVad(0x1000, 0x10000)
+    vad.get_commit_charge = lambda: 2
+    plugin, proc, layer = _fake_plugin(monkeypatch, [], [vad])
+    _hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
+    assert stats['vad_commit_charge_bytes'] == 8192
+    assert stats['vad_commit_unknown_vads'] == 0
+    cov = coverage_record([stats])
+    assert cov['unreadable_bytes'] == 0
+    assert cov['by_reason']['mapping_gap_unknown'] == 0x10000
+    assert 'unclassified mapping gaps' in cov['detail']
+
+
+def test_missing_commit_charge_is_not_reported_as_zero(monkeypatch):
+    plugin, proc, _layer = _fake_plugin(monkeypatch, [], [FakeVad(0x1000, 0x10000)])
+    _, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
+    assert stats['vad_commit_unknown_vads'] == 1
+
+
+def test_pid_generation_collision_and_parent_lifetimes_are_conservative():
+    live = SimpleNamespace(UniqueProcessId=42)
+    stale = SimpleNamespace(UniqueProcessId=42)
+    ghost1 = SimpleNamespace(UniqueProcessId=99)
+    ghost2 = SimpleNamespace(UniqueProcessId=99)
+    selected = controlplane._unique_process_generations([(stale, False), (live, True), (ghost1, False), (ghost2, False)])
+    assert len(selected) == 1 and selected[0][0] is live
+    assert controlplane._valid_parent_lifetime(100, 200, 250)
+    assert not controlplane._valid_parent_lifetime(300, 200, None)
+    assert not controlplane._valid_parent_lifetime(100, 200, 150)
+    assert not controlplane._valid_parent_lifetime(None, 200, None)

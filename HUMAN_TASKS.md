@@ -4,7 +4,7 @@ This is the complete to-do list. Each step is one action. Do them in order.
 Everything here is work that only a person on a Windows machine (and with an
 email account) can do.
 
-**Where the project stands today:** the tool is written and has 115 automated
+**Where the project stands today:** the tool is written and has automated
 tests, but it has **never been run on a real Windows memory image**. The
 memory sample is a **required submission artifact** — without it the entry is
 incomplete no matter how good the code is. Seven rounds of review fixed
@@ -79,7 +79,7 @@ explains everything in plain language.
    py -m compileall -q plugins
    ```
    All tests must pass on the exact branch you are about to test.
-   Verified 9 December 2026: all 130 tests passed and plugin compilation
+   Verified 9 December 2026: the then-current tests passed and plugin compilation
    passed. This host needed the Hypothesis package installed from PyPI because
    its configured package index did not provide it.
 8. [x] Run the preflight script and fix **every** problem it reports (do not
