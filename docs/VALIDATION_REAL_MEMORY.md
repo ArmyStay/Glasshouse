@@ -1,6 +1,18 @@
-# Reported real-process-memory validation
+# Reported real-memory validation
 
-**Status:** This is a carefully qualified summary of the validation report supplied with the project on 8 Dec 2026. The underlying `.mem` dumps and raw output were not included in this checkout, so this agent has not independently rerun those experiments. They were Linux headless Chromium process-memory scans, **not** a Volatility run against a Windows memory image.
+**Status:** The following results were reported by the user. The images and raw output are not included in this checkout and have not been independently reproduced here.
+
+## First Windows image run: Cridex
+
+A reported run used the 512 MB Windows XP SP3 32-bit Cridex image with Volatility 3 2.28.2. The image is not a purpose-built browser-automation sample. `windows.info`, `windows.pslist`, and standalone `windows.cmdline` worked; `windows.info` also reported a missing VMEM metadata warning.
+
+Glasshouse registered and ran. A `--scope all --stats` run scanned some process memory (for example, about 6.6 MB for explorer.exe), while some process-layer attempts failed with `TypeError`. Command-line lookups reported `SymbolError`; passing the kernel symbol-table name instead of the kernel module name is a proposed fix, **not yet tested**. XP `netscan` correlation was skipped after `NotImplementedError`. An earlier default-scope run produced an empty JSONL file; its cause has not been established. No browser-automation artifacts were demonstrated.
+
+The reported environment passed 173 synthetic tests; its exact repository revision was not established. These results do not establish end-to-end Windows validation. Next, test the command-line fix and inspect the parent layer types of failing active and pool-scanned process objects before changing layer handling. A controlled modern Windows browser-automation image is still needed.
+
+## Earlier Linux process-memory report
+
+The report supplied on 8 Dec 2026 describes Linux headless Chromium process-memory scans, **not** a Volatility run against a Windows memory image.
 
 ## Reported experiment
 
@@ -37,7 +49,7 @@ The current implementation has a timestamp-supported `new_origin_after_sensitive
 
 ## Still unvalidated
 
-- No Windows memory image has been analyzed by this plugin.
+- The reported Cridex run is partial; a controlled Windows browser-automation image has not been analyzed end-to-end.
 - No VAD walk, Windows private/shared-region filtering, or full Volatility run has been validated end-to-end.
 - The `netscan` path has only stand-in unit tests; socket behavior in a real dump remains to be checked.
 - The Linux results cannot be generalized automatically to Windows Chrome/Edge or real AI browser extensions.

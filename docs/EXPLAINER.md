@@ -107,12 +107,11 @@ is safe to show a class or put in a report.
 
 ## 7. What is left to do (the honest gap)
 
-**One thing above all: the tool has never been run on a real Windows memory
-image.** Everything so far was proven with built-in tests. The Windows lab —
-a disposable Windows VM, a real browser driven by a real test agent, a real
-memory dump — is set up and scripted (`lab/spike.ps1`), and the step-by-step
-checklist is `HUMAN_TASKS.md`. Until that run is done and checked, we say
-"tested", not "proven on Windows".
+**The key gap is end-to-end validation.** A user reports a partial run on
+the Windows XP Cridex image, but no browser-automation artifacts were
+demonstrated and compatibility issues remain. See
+[validation notes](VALIDATION_REAL_MEMORY.md). A controlled Windows browser
+and automation capture is still needed; the lab is scripted in `lab/spike.ps1`.
 
 After that: package the memory sample (with its SHA-256 fingerprint) and
 submit to the Volatility Plugin Contest before the deadline.

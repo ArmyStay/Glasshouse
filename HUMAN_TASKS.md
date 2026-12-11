@@ -4,22 +4,18 @@ This is the complete to-do list. Each step is one action. Do them in order.
 Everything here is work that only a person on a Windows machine (and with an
 email account) can do.
 
-**Where the project stands today:** the tool is written and has automated
-tests, but it has **never been run on a real Windows memory image**. The
-memory sample is a **required submission artifact** — without it the entry is
-incomplete no matter how good the code is. Seven rounds of review fixed
-bugs, but added surface without adding a single observed hit from real RAM.
-That is the wrong slope.
+**Where the project stands today:** a user reports a partial run against the
+Windows XP Cridex image, with command-line, process-layer and network issues.
+No browser-automation artifacts were demonstrated. See
+[validation notes](docs/VALIDATION_REAL_MEMORY.md). A suitable demonstration
+memory sample is a **required submission artifact**.
 
 **THE PLAN — read this before touching anything:**
 
-1. **Features are frozen.** No new capability until the first Windows run
-   lands. Every PR from here is validation-only.
-2. **Run the lab THIS WEEK** (not 28 December): `lab/check.ps1`, then
+1. Verify the tested checkout, then test the proposed command-line fix on Cridex.
+2. Inspect process-layer types for failing active and pool-scanned processes.
+3. Run the controlled Windows automation lab: `lab/check.ps1`, then
    `lab/spike.ps1` (positive run), then the negative run (Phase 4).
-3. **Fix whatever the first run breaks.** It will break something — that is
-   exactly why it must happen now and not on the 28th.
-4. **Only after that**, one feature PR if the calendar still allows.
 
 The go/no-go is concrete: if the first run recovers a Playwright fill and a
 `Storage.getCookies` from the Windows core, you have a submission. If it
