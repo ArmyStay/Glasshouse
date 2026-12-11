@@ -249,6 +249,31 @@ def test_local_canary_serves_page_without_external_resources():
         thread.join(timeout=2)
 
 
+def test_canary_server_caps_concurrent_connections(monkeypatch):
+    from demo.canary_server import MAX_CONNECTIONS, BoundedServer
+
+    class FakeRequest:
+        closed = False
+        def close(self):
+            self.closed = True
+        def shutdown(self, how):
+            pass
+
+    server = BoundedServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
+    admitted = []
+    monkeypatch.setattr(ThreadingHTTPServer, "process_request",
+                        lambda self, request, address: admitted.append(request))
+    for _ in range(MAX_CONNECTIONS):
+        server.process_request(FakeRequest(), ("x", 0))
+    assert len(admitted) == MAX_CONNECTIONS
+    over = FakeRequest()
+    server.process_request(over, ("x", 0))       # over the cap: dropped, no thread
+    assert len(admitted) == MAX_CONNECTIONS and over.closed
+    server.shutdown_request(FakeRequest())       # a slot frees up ...
+    server.process_request(FakeRequest(), ("x", 0))
+    assert len(admitted) == MAX_CONNECTIONS + 1  # ... and admission resumes
+
+
 def test_scanner_rejects_malformed_json_and_honors_region_cap():
     malformed = b'{"id":1,"method":"Page.navigate","params":{"url":"unterminated}'
     assert list(MemoryScanner(lambda o, n: malformed[o:o+n], [Region(0, len(malformed))]).scan()) == []
