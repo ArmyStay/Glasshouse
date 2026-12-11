@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 from .model import Action, Kind, Risk
-from .redact import redact_path, redact_text, redact_typed, redact_url, sanitize_text
+from .redact import redact_path, redact_text, redact_typed, redact_url, sanitize_text, redact_script, redact_key
 from . import anchors, cdp
 
 ANCHOR = re.compile(rb'"apiName"\s*:\s*"[A-Za-z][A-Za-z0-9_.$]{1,60}"')
@@ -65,7 +65,14 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     detail = params.get(dkey, "") if dkey else ""
     if isinstance(target, (dict, list)): target = str(target)
     if isinstance(detail, (dict, list)): detail = str(detail)
-    if name in ("fill", "type", "insertText") and detail:
+    if kind == Kind.EVALUATE:
+        raw_expression = detail
+        target = redact_text(str(target), redact)
+        detail = redact_script(detail, redact)
+    elif name == "press":
+        target = redact_text(str(target), redact)
+        detail = redact_key(detail, redact)
+    elif name in ("fill", "type", "insertText") and detail:
         # A typed value is credential-shaped by default: the selector may be
         # unlabelled, so the value is never kept verbatim.
         detail = redact_typed(str(detail), str(target), redact) if redact else sanitize_text(str(detail))
@@ -86,7 +93,7 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
         if coords: target = ",".join(coords)
     action = Action("playwright", "call", api, kind, sanitize_text(str(target)), sanitize_text(str(detail)), risk, session=str(obj.get("guid", "")), message_id=obj.get("id"), confidence=1.0 if name in rules else .6)
     if kind == Kind.TYPE: action.add_flag("text_input", Risk.MEDIUM)
-    if kind == Kind.EVALUATE: cdp.add_sensitive_js_flags(action, detail)
+    if kind == Kind.EVALUATE: cdp.add_sensitive_js_flags(action, raw_expression)
     if name in ("exposeFunction", "exposeBinding"):  action.add_flag("binding")
     if name == "setInputFiles": action.add_flag("file_upload", Risk.HIGH)
     return _metadata(action, obj, meta, redact)

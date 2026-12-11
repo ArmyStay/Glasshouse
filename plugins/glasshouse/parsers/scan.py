@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import islice
+import json
 from typing import Callable, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from .jsonstream import JsonObjectFinder
 from .model import Action
-from . import anchors, cdp, mcp, playwright
+from . import anchors, bidi, cdp, mcp, playwright, pw_lifecycle
 
 
 @dataclass(frozen=True)
@@ -136,9 +138,12 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
     totals = {"scanned": 0, "unreadable": 0, "by_reason": {}}
     for stats in scan_stats or ():
         totals["scanned"] += int(stats.get("bytes_scanned", 0))
+        if stats.get("truncated_regions"):
+            totals["truncated_regions"] = totals.get("truncated_regions", 0) + int(stats["truncated_regions"])
         for reason, count in (stats.get("bytes_unreadable_by_reason") or {}).items():
             totals["by_reason"][reason] = totals["by_reason"].get(reason, 0) + int(count)
-    totals["unreadable"] = sum(totals["by_reason"].values())
+    totals["unreadable"] = sum(count for reason, count in totals["by_reason"].items()
+                               if reason != "mapping_gap_unknown")
     return totals
 
 
@@ -155,13 +160,20 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
     totals = coverage_summary(stats)
     mib = 1024 * 1024
     reasons = ", ".join(f"{name} {count / mib:.0f}"
-                        for name, count in sorted(totals["by_reason"].items())) or "no unreadable pages"
+                        for name, count in sorted(totals["by_reason"].items())
+                        if name != "mapping_gap_unknown") or "no classified unreadable pages"
+    gap = totals["by_reason"].get("mapping_gap_unknown", 0)
     return {
         "detail": (f"scanned {totals['scanned'] / mib:.0f} MiB; "
-                   f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"),
+                   f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"
+                   + (f"; {gap / mib:.0f} MiB unclassified mapping gaps (may include reserved space)" if gap else "")
+                   + (f"; scan truncated in {totals['truncated_regions']} region(s)" if totals.get("truncated_regions") else "")),
         "scanned_bytes": totals["scanned"],
         "unreadable_bytes": totals["unreadable"],
         "by_reason": dict(totals["by_reason"]),
+        "truncated_regions": totals.get("truncated_regions", 0),
+        "vad_commit_charge_bytes": sum(int(x.get("vad_commit_charge_bytes", 0)) for x in stats),
+        "vad_commit_unknown_vads": sum(int(x.get("vad_commit_unknown_vads", 0)) for x in stats),
     }
 
 
@@ -184,7 +196,7 @@ class MemoryScanner:
         if max_scan < 0:
             raise ValueError("max_scan must be non-negative")
         self.read, self.regions = read, list(regions)
-        self.parsers = list(parsers or (cdp, playwright, cdp.responses, mcp))
+        self.parsers = list(parsers or (cdp, playwright, pw_lifecycle, bidi, cdp.responses, mcp))
         self.chunk_size, self.overlap = chunk_size, overlap
         # Kept as a diagnostic threshold for compatibility; it never suppresses scanning.
         self.max_region, self.max_scan = max_region, max_scan
@@ -212,6 +224,8 @@ class MemoryScanner:
             "rejected_candidates": {name: 0 for name in parser_names.values()},
             "hits_by_parser": {name: 0 for name in parser_names.values()},
             "hits": 0,
+            "anchor_limit_reached": False,
+            "truncated_regions": 0,
         }
         for region in self.regions:
             if region.size <= 0:
@@ -227,6 +241,7 @@ class MemoryScanner:
             budget = min(region.size, self.max_scan)
             self.stats["bytes_skipped_over_budget"] += region.size - budget
             seen = set()
+            remaining_anchors = 1024
             step = self.chunk_size - self.overlap
             rel = 0
             covered_until = 0
@@ -252,64 +267,106 @@ class MemoryScanner:
                 self.stats["bytes_scanned"] += newly_covered
                 covered_until = max(covered_until, rel + actual_len)
                 chunk_base = region.start + rel
-                # .NET/Java/PowerShell heaps store messages as UTF-16LE;
-                # collapse those chunks to an ASCII workspace with a map back
-                # to source offsets, so every anchor and the JSON recovery
-                # walk see one representation.
-                map_src = None
-                phase = _looks_utf16le(data)
-                if phase >= 0:
-                    body_len = (len(data) - phase) // 2 * 2
-                    data = _expand_utf16le(data, phase)
-                    map_src = _utf16_map(phase, body_len)
-                # Keep backward recovery consistent with the JSON length cap.
-                finder = JsonObjectFinder(data, max_back=1 * 1024 * 1024, max_len=1 * 1024 * 1024)
-                playwright_ranges = []
-                parsers = sorted(self.parsers, key=lambda parser: 0 if parser is playwright else 1)
-                for parser in parsers:
-                    parser_name = parser_names[parser]
-                    matches = {}
-                    for match in parser.ANCHOR.finditer(data):
-                        matches[(match.start(), match.end())] = match
-                    evaded = getattr(parser, "ANCHOR_EVADED", None)
-                    if evaded is not None:
-                        for match in anchors.evaded_matches(evaded, data):
-                            matches.setdefault((match.start(), match.end()), match)
-                    for match in sorted(matches.values(), key=lambda item: item.start()):
-                        self.stats["candidate_anchors"][parser_name] += 1
-                        try:
-                            found = finder.find(match.start(), levels=parser.LEVELS)
-                        except (ValueError, TypeError, RecursionError):
-                            self.stats["finder_errors"] += 1
-                            self.stats["finder_errors_by_parser"][parser_name] += 1
-                            continue
-                        if not found:
-                            self.stats["rejected_candidates"][parser_name] += 1
-                            continue
-                        start, end, obj = found
-                        absolute_start = chunk_base + (map_src(start) if map_src is not None else start)
-                        if parser is playwright:
-                            metadata = obj.get("metadata") if isinstance(obj, dict) else None
-                            if isinstance(metadata, dict) and isinstance(metadata.get("apiName"), str):
-                                playwright_ranges.append((start, end))
-                        try:
-                            if parser is playwright:
-                                action = parser.parse(obj, redact=self.redact, all_calls=self.all_calls)
-                            else:
-                                if any(left <= match.start() < right for left, right in playwright_ranges):
+                # Scan UTF-8 and local UTF-16LE workspaces independently. A
+                # mixed heap cannot be classified by sampling its first page.
+                data_utf16 = data
+                workspaces = [(data, 0, None)]
+                markers = (b'"\x00m\x00e\x00t\x00h\x00o\x00d\x00"\x00',
+                           b'"\x00a\x00p\x00i\x00N\x00a\x00m\x00e\x00"\x00')
+                spans = []
+                for marker in markers:
+                    offset = 0
+                    while len(spans) < 4096:
+                        pos = data.find(marker, offset)
+                        if pos < 0:
+                            break
+                        # Preserve UTF-16 alignment even for odd-address strings.
+                        lo = max(pos % 2, pos - 2 * 1024 * 1024)
+                        lo += (pos - lo) % 2
+                        hi = min(len(data), pos + 2 * 1024 * 1024)
+                        spans.append((lo, hi, pos % 2))
+                        offset = pos + len(marker)
+                    if len(spans) >= 4096:
+                        self.stats["anchor_limit_reached"] = True
+                        break
+                # Merge overlapping windows of the same phase.
+                merged = []
+                for lo, hi, phase in sorted(spans, key=lambda span: (span[2], span[0])):
+                    if merged and phase == merged[-1][2] and lo <= merged[-1][1]:
+                        merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), phase)
+                    else:
+                        merged.append((lo, hi, phase))
+                for lo, hi, _phase in merged:
+                    raw = data[lo:hi]
+                    workspaces.append((_expand_utf16le(raw, 0), lo, _utf16_map(0, len(raw) // 2 * 2)))
+                for data, workspace_base, map_src in workspaces:
+                    # Keep backward recovery consistent with the JSON length cap.
+                    finder = JsonObjectFinder(data, max_back=1 * 1024 * 1024, max_len=1 * 1024 * 1024)
+                    playwright_ranges = []
+                    parsers = sorted(self.parsers, key=lambda parser: 0 if parser is playwright else 1)
+                    for parser in parsers:
+                        if remaining_anchors <= 0:
+                            break
+                        parser_name = parser_names[parser]
+                        matches = {}
+                        for match in islice(parser.ANCHOR.finditer(data), remaining_anchors + 1):
+                            matches[(match.start(), match.end())] = match
+                        evaded = getattr(parser, "ANCHOR_EVADED", None)
+                        if evaded is not None:
+                            for match in islice(anchors.evaded_matches(evaded, data), remaining_anchors + 1):
+                                matches.setdefault((match.start(), match.end()), match)
+                        for match in sorted(matches.values(), key=lambda item: item.start()):
+                            if remaining_anchors <= 0:
+                                break
+                            remaining_anchors -= 1
+                            self.stats["candidate_anchors"][parser_name] += 1
+                            try:
+                                found = finder.find(match.start(), levels=parser.LEVELS)
+                            except (ValueError, TypeError, RecursionError):
+                                self.stats["finder_errors"] += 1
+                                self.stats["finder_errors_by_parser"][parser_name] += 1
+                                continue
+                            if not found:
+                                self.stats["rejected_candidates"][parser_name] += 1
+                                continue
+                            start, end, obj = found
+                            if map_src is not None:
+                                # The workspace uses placeholders for non-ASCII
+                                # code units. Re-decode the original JSON so
+                                # evidence retains Unicode rather than "?".
+                                try:
+                                    original = data_utf16[workspace_base + map_src(start):workspace_base + map_src(end)]
+                                    obj = json.loads(original.decode("utf-16le"))
+                                except (UnicodeError, ValueError):
                                     self.stats["rejected_candidates"][parser_name] += 1
                                     continue
-                                action = parser.parse(obj, redact=self.redact)
-                        except Exception:
-                            self.stats["parser_errors"] += 1
-                            continue
-                        if action is None:
-                            self.stats["rejected_candidates"][parser_name] += 1
-                            continue
-                        if absolute_start in seen:
-                            continue
-                        seen.add(absolute_start)
-                        self.stats["hits"] += 1
-                        self.stats["hits_by_parser"][parser_name] += 1
-                        yield Hit(absolute_start, action, region)
+                            absolute_start = chunk_base + workspace_base + (map_src(start) if map_src is not None else start)
+                            if parser is playwright:
+                                metadata = obj.get("metadata") if isinstance(obj, dict) else None
+                                if isinstance(metadata, dict) and isinstance(metadata.get("apiName"), str):
+                                    playwright_ranges.append((start, end))
+                            try:
+                                if parser is playwright:
+                                    action = parser.parse(obj, redact=self.redact, all_calls=self.all_calls)
+                                else:
+                                    if any(left <= match.start() < right for left, right in playwright_ranges):
+                                        self.stats["rejected_candidates"][parser_name] += 1
+                                        continue
+                                    action = parser.parse(obj, redact=self.redact)
+                            except Exception:
+                                self.stats["parser_errors"] += 1
+                                continue
+                            if action is None:
+                                self.stats["rejected_candidates"][parser_name] += 1
+                                continue
+                            if absolute_start in seen:
+                                continue
+                            seen.add(absolute_start)
+                            self.stats["hits"] += 1
+                            self.stats["hits_by_parser"][parser_name] += 1
+                            yield Hit(absolute_start, action, region)
+                if remaining_anchors <= 0:
+                    self.stats["anchor_limit_reached"] = True
+                    self.stats["truncated_regions"] += 1
+                    break
                 rel += step

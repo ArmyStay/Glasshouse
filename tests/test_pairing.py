@@ -28,7 +28,7 @@ def test_response_parser_distinguishes_result_and_error():
 def test_denied_cookie_read_is_marked_as_an_attempt_not_a_success():
     command = _cmd(7, 0x10, 5, "Storage.getCookies", Kind.READ_COOKIES, session="A")
     response = EvidenceRecord(7, "node.exe", 0x20, cdp.responses.parse({"id": 5, "sessionId": "A", "error": {"code": -32000, "message": "denied"}}))
-    assert pair_responses([command, response]) == 1
+    assert pair_responses([command, response], trusted_transport=True) == 1
     action = command.action
     assert action.outcome == "error" and "command_error" in action.flags
     assert action.confidence < 1.0
@@ -42,7 +42,7 @@ def test_denied_cookie_read_is_marked_as_an_attempt_not_a_success():
 def test_paired_result_marks_command_successfully():
     command = _cmd(7, 0x10, 5, "Storage.getCookies", Kind.READ_COOKIES, session="A")
     response = EvidenceRecord(7, "node.exe", 0x20, cdp.responses.parse({"id": 5, "sessionId": "A", "result": {"cookies": []}}))
-    assert pair_responses([command, response]) == 1
+    assert pair_responses([command, response], trusted_transport=True) == 1
     assert command.action.outcome == "result" and "command_error" not in command.action.flags
 
 

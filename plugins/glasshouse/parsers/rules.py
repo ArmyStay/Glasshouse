@@ -13,10 +13,14 @@ sequence.  Each sensitive read yields at most one finding.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+import ipaddress
 from typing import Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from .model import Action, Kind, Risk
+from .pw_lifecycle import context_groups
 
 
 @dataclass(frozen=True)
@@ -67,24 +71,45 @@ _MULTI_LABEL_SUFFIXES = frozenset({
 })
 
 
-def _site(value: str) -> str:
-    """Registrable-domain approximation of a URL host, or empty.
+@lru_cache(maxsize=1)
+def _suffix_rules():
+    rules = set()
+    for line in Path(__file__).with_name("public_suffix_list.dat").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("//"):
+            continue
+        try:
+            rules.add(line.encode("idna").decode("ascii").lower())
+        except UnicodeError:
+            continue
+    return rules
 
-    ``www.shop.example`` and ``api.shop.example`` share a site; an unrelated
-    registrable domain does not.  A small suffix list handles common
-    multi-label ccTLDs; the result is a heuristic label, not a public-suffix
-    database lookup.
-    """
+def _site(value: str) -> str:
+    """Registrable site using the vendored PSL, including private suffixes."""
     try:
         parts = urlsplit(value)
-    except (ValueError, TypeError):
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            return ""
+        host = parts.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+        try:
+            return str(ipaddress.ip_address(host))
+        except ValueError:
+            pass
+        labels = host.split(".")
+        rules = _suffix_rules()
+        suffix_len = 1
+        for i in range(len(labels)):
+            candidate = ".".join(labels[i:])
+            if "!" + candidate in rules:
+                suffix_len = len(labels) - i - 1
+                break
+            if candidate in rules:
+                suffix_len = max(suffix_len, len(labels) - i)
+            if i > 0 and "*." + candidate in rules:
+                suffix_len = max(suffix_len, len(labels) - i + 1)
+        return ".".join(labels[-min(len(labels), suffix_len + 1):])
+    except (ValueError, TypeError, UnicodeError):
         return ""
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        return ""
-    labels = parts.hostname.lower().split(".")
-    if len(labels) >= 3 and labels[-2] in _MULTI_LABEL_SUFFIXES:
-        return ".".join(labels[-3:])
-    return ".".join(labels[-2:]) if len(labels) >= 2 else labels[0]
 
 
 def _same_site(left: str, right: str) -> bool:
@@ -202,11 +227,16 @@ def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[R
     ordering signal, but still does not prove that the new request contains
     the sensitive data.
     """
+    records = list(records)
+    contexts = context_groups(records)
     by_group = {}
     for record in records:
         action = record.action
+        if action.framework == "playwright_lifecycle":
+            continue
         if action.timestamp_ms is not None or action.message_id is not None:
-            by_group.setdefault((record.pid, action.session), []).append(record)
+            session = contexts.get((record.pid, action.session), action.session) if action.framework == "playwright" else action.session
+            by_group.setdefault((record.pid, action.framework, session), []).append(record)
 
     findings = []
     caveat_ts = (
@@ -217,13 +247,13 @@ def find_new_origin_after_sensitive(records: Iterable[EvidenceRecord]) -> List[R
         "Ordered by client-assigned CDP message ids recovered from memory; "
         "this does not prove wall-clock order or causation."
     )
-    for (pid, session), process_records in by_group.items():
+    for (pid, framework, session), process_records in by_group.items():
         stamped = sorted(
             (r for r in process_records if r.action.timestamp_ms is not None),
             key=lambda item: (item.action.timestamp_ms, item.offset),
         )
         findings.extend(_walk_sequence(stamped, pid, caveat_ts, 0.65))
-        if not stamped:
+        if not stamped and framework == "cdp":
             by_id = sorted(
                 (r for r in process_records if r.action.message_id is not None),
                 key=lambda item: (item.action.message_id, item.offset),
@@ -247,16 +277,22 @@ def find_possible_sensitive_transfer(
     """
     if max_offset_span < 0:
         raise ValueError("max_offset_span must be non-negative")
+    records = list(records)
+    contexts = context_groups(records)
     by_group = {}
     for record in records:
-        by_group.setdefault((record.pid, record.action.session), []).append(record)
+        action = record.action
+        if action.framework == "playwright_lifecycle":
+            continue
+        session = contexts.get((record.pid, action.session), action.session) if action.framework == "playwright" else action.session
+        by_group.setdefault((record.pid, action.framework, session), []).append(record)
 
     findings = []
     caveat = (
         "Co-located memory records only; offsets are not timestamps. This does "
         "not establish action order, causation, or data transfer."
     )
-    for (pid, session), process_records in by_group.items():
+    for (pid, framework, session), process_records in by_group.items():
         process_records.sort(key=lambda item: item.offset)
         navs = [r for r in process_records if r.action.kind == Kind.NAVIGATE and _origin(r.action.target)]
         sensitive = [r for r in process_records if _sensitive_access(r.action)]

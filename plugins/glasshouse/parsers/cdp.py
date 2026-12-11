@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional, Tuple
 from . import anchors
 from .cdp_protocol import COMMANDS, DEPRECATED, EVENTS, EXPERIMENTAL, KNOWN_METHODS
 from .model import Action, Kind, Risk
-from .redact import redact_text, redact_typed, redact_url, sanitize_text
+from .redact import redact_text, redact_typed, redact_url, sanitize_text, redact_script
 
 # method -> (kind, risk, parameter selected as target, selected as detail, flags)
 _RULES: Dict[str, Tuple[Kind, Risk, str, str, Tuple[str, ...]]] = {}
@@ -94,6 +94,8 @@ def _classify_by_name(method: str) -> Tuple[Kind, Risk, Tuple[str, ...]]:
         if name.startswith(("get", "request", "collect", "read")):
             return Kind.READ_COOKIES, Risk.HIGH, ("cookie_read",)
         return Kind.WRITE_COOKIES, Risk.MEDIUM, ()
+    if domain in ("webauthn", "fedcm"):
+        return Kind.SECURITY, Risk.MEDIUM, ("authentication_protocol",)
     if "evaluate" in name or "callfunctionon" in name or "compilescript" in name or "scriptsource" in name:
         return Kind.EVALUATE, Risk.MEDIUM, ("js_eval",)
     if "screenshot" in name or "screencast" in name:
@@ -199,11 +201,11 @@ def parse(obj: Any, redact: bool = True, include_events: bool = True, include_ot
     else:
         value = params.get(targ_key, "") if targ_key else ""
         if targ_key == "url": target = redact_url(str(value)) if redact else str(value)
-        elif value != "": target = redact_text(str(value)) if redact else str(value)
+        elif value != "": target = redact_script(value, redact) if kind == Kind.EVALUATE else redact_text(str(value), redact)
         val = params.get(detail_key, "") if detail_key else ""
         if detail_key == "text": detail = (f"[REDACTED:typed-input len={len(str(val))}]" if redact and val else str(val))
-        elif detail_key in ("expression", "source"):
-            detail = redact_text(str(val)) if redact else str(val)
+        elif kind == Kind.EVALUATE:
+            detail = redact_script(val, redact)
         else: detail = redact_text(str(val)) if redact else str(val)
         if method in ("Input.dispatchMouseEvent", "Input.dispatchTouchEvent"):
             target = ",".join(f"{k}={params[k]}" for k in ("x", "y", "button", "clickCount") if k in params)
@@ -229,7 +231,7 @@ RESPONSE_ANCHOR = re.compile(rb'"id"\s*:\s*-?\d{1,10}\s*,\s*"(?:result|error)"')
 
 def parse_response(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
     """Normalise a recovered CDP response for (sessionId, id) pairing."""
-    if not isinstance(obj, dict) or "method" in obj:
+    if not isinstance(obj, dict) or "method" in obj or obj.get("type") in ("success", "error", "event"):
         return None
     message_id = obj.get("id")
     if not isinstance(message_id, int) or isinstance(message_id, bool):

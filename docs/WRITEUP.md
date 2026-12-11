@@ -110,9 +110,9 @@ asks for a negative capture next to the positive one (`HUMAN_TASKS.md`).
   table (`windows.handles` work, in-plugin) resolves the transport itself:
   *process 4412 holds handle 0x1c to the same pipe object as chrome.exe
   handle 0x2b4* — object-manager proof, not a port guess.
-- **Pairs attempts with outcomes.** A recovered command proves an attempt;
-  the recovered response (`result`/`error`) says how it ended. A denied
-  `Storage.getCookies` is reported as an attempt, not as a successful read.
+- **Avoids guessing outcomes.** Recovered response-shaped records are not
+  automatically paired with commands: heap data alone does not reliably prove
+  that a command and response belong to the same transport and lifetime.
 - **Weighs sequences carefully.** Sensitive access followed by a new origin
   raises a finding only with real ordering signals (timestamps, or CDP
   message ids), state kept per process and session, and caveats printed with

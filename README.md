@@ -2,7 +2,7 @@
 
 # Glasshouse
 
-**Browser control-plane forensics for Volatility 3.** Recover who drove the browser, what it did, and what it read — from Windows RAM, after the logs have gone quiet.
+**Browser control-plane forensics for Volatility 3.** Recover and correlate possible browser-automation evidence from Windows RAM.
 
 [![Tests](https://github.com/ArmyStay/Glasshouse/actions/workflows/tests.yml/badge.svg)](https://github.com/ArmyStay/Glasshouse/actions/workflows/tests.yml)
 [![Volatility 3](https://img.shields.io/badge/Volatility_3-2.28.2-blue)](https://github.com/volatilityfoundation/volatility3)
@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by 130 synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
+> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
 
 ## The problem
 
@@ -27,9 +27,32 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Carves **CDP** commands/events, **Playwright** call records, and **MCP `tools/call`** records from process heaps — UTF-8 and UTF-16LE, including messages smuggled inside `Target.sendMessageToTarget`.
 - Validates every CDP method against a table generated from the official protocol definition (681 commands / 232 events, drift-tested).
 - **Attributes the controller by evidence**, not by name: shared pipe handles to the browser's debug transport, `--remote-debugging-pipe` children, `netscan` listeners, Playwright `file:line` metadata.
-- **Pairs attempts with outcomes** by `(session, id)` — a denied `Storage.getCookies` is reported as an attempt, not a successful read.
+- Recovers response-shaped records but **does not automatically pair outcomes**: heap residue alone cannot reliably establish their transport or connection lifetime.
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
 - Emits a readable table or Timesketch-compatible JSONL.
+
+## Important prototype limitations after parser review
+
+- Recovered Playwright lifecycle records can link frames/pages to a browser
+  context when their parents are unambiguous; missing or stale records can
+  prevent or mislead correlation. A context can contain multiple pages.
+  Automatic response pairing is disabled because connection identity cannot
+  currently be established from unframed heap residue.
+- MCP navigation-target matches without timestamps are possible leads, not proof
+  that a tool call caused an action. Different processes are not joined.
+- Browser renderer hits may be page-controlled text; they are demoted and excluded
+  from sequence rules, not proven to be genuine traffic. JSON framing alone does
+  not establish provenance. Redaction is best-effort and is not a guarantee.
+- UTF-16 searches use local literal-key anchors; escaped keys and fragmented
+  strings may be missed. Scans stop after 1,024 candidate anchors per region
+  and report truncation; a negative result is not proof of absence.
+- VAD mapping gaps are labelled unknown: they can include reserved space,
+  paged-out memory and other states. They are not a committed-byte denominator.
+- BiDi command/event/response shapes have synthetic coverage, not real-image
+  validation; binary CBOR transport is not carved. CBOR switch detection is a
+  command-line indication, not proof of transport contents. Colliding PID
+  generations are excluded conservatively; controller-owned outbound
+  exfiltration is not correlated.
 
 ## Use case: red/purple detection-coverage validation
 
@@ -55,18 +78,18 @@ No image handy:
 
 ```bash
 py -m pip install -r requirements-dev.txt
-py -m pytest -q    # 130 tests, seconds, no image needed
+py -m pytest -q    # synthetic tests, no image needed
 ```
 
 ## Coverage
 
-**Implemented and tested:** CDP/Playwright/MCP recovery, response pairing, redaction, provenance, handle-based transport matching.
+**Implemented and tested:** CDP/Playwright/MCP/BiDi recovery, redaction, provenance, handle-based transport matching.
 
 **Implemented but unvalidated on real RAM:** VAD walk, private/shared filtering, netscan correlation.
 
-**Not covered:** Firefox/Gecko/WebKit protocol *carving* — those sessions are identified (`-juggler-pipe`, `-marionette`, `-start-debugger-server` flags, their listeners, and handle-name hints) but their messages are not parsed; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
+**Not covered:** Marionette, Juggler and WebKit message carving; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
 
-The tool finds evidence, not verdicts. A recovered message proves an attempt; the recovered response says how it ended.
+The tool finds possible evidence, not verdicts. A protocol-shaped record is not by itself proof of execution, and responses are not automatically attributed.
 
 ## Documentation
 

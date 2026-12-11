@@ -22,3 +22,6 @@ addopts = "-ra"
 [tool.setuptools.packages.find]
 where = ["plugins"]
 include = ["glasshouse*"]
+
+[tool.setuptools.package-data]
+"glasshouse.parsers" = ["public_suffix_list.dat"]

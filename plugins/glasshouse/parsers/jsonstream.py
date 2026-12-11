@@ -73,7 +73,7 @@ class JsonObjectFinder:
         data: bytes,
         max_back: int = 1 << 16,
         max_len: int = 1 << 20,
-        max_candidates: int = 32,
+        max_candidates: int = 128,
     ) -> None:
         self._data = data
         self._max_back = max_back
@@ -107,25 +107,18 @@ class JsonObjectFinder:
     def _find_inner(self, pos: int) -> Optional[Result]:
         if pos < 0 or pos >= len(self._data):
             return None
-        guess = self._guess_start(pos)
-        result = self._try(guess, pos)
-        if result is not None:
-            return result
-
-        # The state machine guessed wrong (damaged data, odd framing).
-        # Try earlier opening braces, nearest first.
+        # rfind runs in C and avoids a Python byte-by-byte megabyte walk per
+        # anchor. Validate nearest candidate starts with the JSON decoder.
         lo = max(0, pos - self._max_back)
-        candidates = [lo + m.start() for m in _BRACE_RE.finditer(self._data[lo:pos])]
-        tried = 0
-        for start in reversed(candidates):
-            if start == guess:
-                continue
+        end = pos
+        for _ in range(self._max_candidates):
+            start = self._data.rfind(b"{", lo, end)
+            if start < 0:
+                break
             result = self._try(start, pos)
             if result is not None:
                 return result
-            tried += 1
-            if tried >= self._max_candidates:
-                break
+            end = start
         return None
 
     def _guess_start(self, pos: int) -> Optional[int]:
