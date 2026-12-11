@@ -25,11 +25,30 @@ _PATTERNS: List[Tuple[str, "re.Pattern[str]"]] = [
     ("card_number", re.compile(r"\b(?:\d[ \-]?){13,19}\b")),
 ]
 
-_SENSITIVE_QUERY_KEY = re.compile(
-    r"^(token|tok|auth[_-]?token|access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|apikey|key|"
-    r"secret|client[_-]?secret|password|passwd|pwd|pw|pass|session|sid|auth|authorization|"
-    r"code|signature|sig|otp|code_verifier|assertion)$"
+#: Every sensitive key form in one alternation: the single source of truth for
+#: the query-key matcher and both key=value pair matchers.  The three lists
+#: used to drift apart (F3: ``aws_secret_access_key`` and ``sessionid`` leaked
+#: because only some of them knew the names); one constant cannot drift.
+_SECRET_KEY = (
+    r"(?:"
+    r"password|passwd|pwd|pw|pass|"
+    r"token|tok|"
+    r"(?:access|id|refresh|auth|session)[_-]?token|"
+    r"api[_-]?key|apikey|key|"
+    r"secret(?:[_-]?(?:key|access[_-]?key|token))?|"
+    r"aws[_-]?secret[_-]?access[_-]?key|"
+    r"client[_-]?secret|private[_-]?key|"
+    r"session(?:[_-]?(?:key|id|token))?|jsessionid|phpsessid|sid|"
+    r"auth(?:orization)?|"
+    r"credential|"
+    r"code[_-]?verifier|code|signature|sig|otp|assertion"
+    r")"
 )
+
+#: Query-parameter names are matched whole and case-insensitively (F1):
+#: ``?Token=`` is as sensitive as ``?token=``.
+_SENSITIVE_QUERY_KEY = re.compile(r"^(?:" + _SECRET_KEY + r")$", re.IGNORECASE)
+
 SENSITIVE_FIELD = re.compile(
     r"(?i)(pass|pwd|pw|secret|token|otp|cvv|cvc|card|ssn|\bpin\b|api[_-]?key|auth|credential)"
 )
@@ -37,19 +56,20 @@ _SENSITIVE_HEADERS = frozenset({
     "cookie", "set-cookie", "authorization", "proxy-authorization", "x-api-key",
     "x-auth-token", "x-csrf-token", "x-xsrf-token",
 })
+#: Header names carry secrets outside that fixed set (X-Secret, Api-Key,
+#: X-Amz-Security-Token, ... — F2); any name shaped like a credential is
+#: masked.
+_SENSITIVE_HEADER_NAME = re.compile(
+    r"(?:^|[-_])(?:api[_-]?key|apikey|secret|token|auth|credential|security[_-]?token|session|cookie)"
+)
 _QUERY_PAIR = re.compile(r"([^&=]{1,4096})=([^&]{0,4096})")
 _INLINE_SECRET_PAIR = re.compile(
-    r'''(?i)([?&#\s])((?:access[_-]?token|id[_-]?token|refresh[_-]?token|api[_-]?key|password|passwd|pwd|pw|secret|session|auth|authorization))=([^&#\s"'<>]+)'''
+    r"(?i)([?&#\s])(" + _SECRET_KEY + r")=([^&#\s\"'<>]+)"
 )
 #: JSON / JS-object secret forms: {"password":"..."}, {'token': '...'},
 #: {api_key: "..."}, password=... without a leading URL-context character.
-_JSON_SECRET_KEY = (
-    r"(?:password|passwd|pwd|pw|secret(?:[_-]?key)?|token|api[_-]?key|apikey|"
-    r"access[_-]?token|id[_-]?token|refresh[_-]?token|auth(?:orization)?|"
-    r"client[_-]?secret|credential|private[_-]?key|session[_-]?key)"
-)
 _JSON_SECRET_PAIR = re.compile(
-    r'''(?i)(["']?)''' + _JSON_SECRET_KEY + r'''\1\s*[:=]\s*(?:(["'])([^"']{1,512})\2|([^"',;}&\s]{1,512}))'''
+    r"""(?i)(["']?)""" + _SECRET_KEY + r"""\1\s*[:=]\s*(?:(["'])([^"']{1,512})\2|([^"',;}&\s]{1,512}))"""
 )
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -176,12 +196,18 @@ def redact_typed(text: str, field_hint: str = "", enabled: bool = True) -> str:
     return f"[REDACTED:typed-input len={len(text)}]"
 
 
+def _sensitive_header_name(name: str) -> bool:
+    """A header is credential-bearing by name — fixed set or shape (F2)."""
+    lowered = str(name).strip().lower()
+    return lowered in _SENSITIVE_HEADERS or bool(_SENSITIVE_HEADER_NAME.search(lowered))
+
+
 def redact_headers(headers: Dict[str, object], enabled: bool = True) -> str:
     """Summarize HTTP headers, hiding credential-bearing values."""
     parts = []
     for key, value in headers.items():
         key = str(key)
-        shown = "[REDACTED]" if enabled and key.strip().lower() in _SENSITIVE_HEADERS else redact_text(str(value), enabled)
+        shown = "[REDACTED]" if enabled and _sensitive_header_name(key) else redact_text(str(value), enabled)
         parts.append(f"{key}={shown}")
     return ", ".join(parts)
 
