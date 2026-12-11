@@ -1,10 +1,9 @@
-"""Redaction security regressions (penetration-test battery, Phase 0).
+"""Redaction security regressions (penetration-test battery, Phases 0+1).
 
 Every case here came from the internal pentest: adversarial forms that made raw
-secrets survive redaction into shareable output.  Phase-0 cases must mask;
-Phase-1 cases (JSON-pair escapes, multi-word values) are strict xfails — when
-Phase 1 lands they pass and the marker must be removed (strict xfail fails the
-suite on an unexpected pass, so the marker cannot rot).
+secrets survive redaction into shareable output.  All must mask; the
+non-regression contracts at the bottom pin what must NOT be masked (redaction
+that eats evidence is a defect too).
 """
 import sys
 from pathlib import Path
@@ -87,8 +86,7 @@ def test_json_user_field_survives():
     assert "Hunter2!" not in out and '"user":"a"' in out
 
 
-# --------------------------------------- Phase 1 (F5/F6) — still leaking today
-@pytest.mark.xfail(strict=True, reason="Phase 1 (F5): JSON-pair escapes — whitespace keys, fullwidth keys, escaped-quote values")
+# --------------------------------------- F5/F6 (Phase 1): JSON-pair escapes
 @pytest.mark.parametrize("text", [
     '{"password ": "' + S + '"}',
     '{"ｐａｓｓｗｏｒｄ": "' + S + '"}',
@@ -98,12 +96,33 @@ def test_json_pair_escape_forms_are_masked(text):
     assert S not in redact_text(text)
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 (F6): multi-word values are masked partially")
 def test_multiword_secret_value_is_masked_fully():
     assert S not in redact_text("password=alpha " + S + " omega")
 
 
-@pytest.mark.xfail(strict=True, reason="Phase 1 (F6): Bearer masks the label, not a short token")
 def test_short_bearer_token_is_masked():
     secret = "shorttok"
     assert secret not in redact_text("Authorization: Bearer " + secret)
+
+
+# ------------------------------------------------- swallow-trap regressions
+def test_nonsensitive_key_does_not_hide_an_inner_secret():
+    # A wide value class on a NON-sensitive key would swallow the pair behind
+    # it — the sensitive-key decision must stay in-regex so this cannot happen.
+    out = redact_text("note=hello password=" + S)
+    assert "note=hello" in out
+    assert S not in out
+
+
+def test_secret_inside_a_quoted_value_is_still_masked():
+    out = redact_text('{"note": "x password=' + S + '"}')
+    assert S not in out
+
+
+# ----------------------------------------------------- F4 (Phase 1): ReDoS
+def test_query_redaction_is_linear():
+    import time
+    start = time.perf_counter()
+    out = redact_url("https://api.x/y?" + "a" * 400_000)
+    assert time.perf_counter() - start < 0.1
+    assert "aaa" in out

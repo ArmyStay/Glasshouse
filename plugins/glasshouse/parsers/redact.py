@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Dict, List, Tuple
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -62,14 +63,38 @@ _SENSITIVE_HEADERS = frozenset({
 _SENSITIVE_HEADER_NAME = re.compile(
     r"(?:^|[-_])(?:api[_-]?key|apikey|secret|token|auth|credential|security[_-]?token|session|cookie)"
 )
-_QUERY_PAIR = re.compile(r"([^&=]{1,4096})=([^&]{0,4096})")
-_INLINE_SECRET_PAIR = re.compile(
-    r"(?i)([?&#\s])(" + _SECRET_KEY + r")=([^&#\s\"'<>]+)"
-)
-#: JSON / JS-object secret forms: {"password":"..."}, {'token': '...'},
-#: {api_key: "..."}, password=... without a leading URL-context character.
+#: Pass 1 for key=value pairs: the key alternation lives IN the regex, so
+#: every match is sensitive by construction and its value is masked whole.
+#: That invariant is what makes wide value classes safe: a non-sensitive key
+#: is never matched, so its value cannot swallow (and thereby hide) a
+#: password=... sitting inside it.  Quoted keys tolerate inner whitespace
+#: ("password "), quoted values are escape-aware ("abc\"def"), and bare
+#: values run over internal spaces to structural terminators (F6: mask
+#: "password=a b c" entirely rather than leaking "b c" — deliberate
+#: over-redaction for shareable output; a following , ; & } or quote still
+#: terminates so neighbouring fields survive).
 _JSON_SECRET_PAIR = re.compile(
-    r"""(?i)(["']?)""" + _SECRET_KEY + r"""\1\s*[:=]\s*(?:(["'])([^"']{1,512})\2|([^"',;}&\s]{1,512}))"""
+    r"""(?i)(["']?)\s*(""" + _SECRET_KEY + r""")\s*\1\s*[:=]\s*"""
+    r"""(?:"((?:\\.|[^"\\]){1,512})"|'((?:\\.|[^'\\]){1,512})'|([^,;}&"'<>\r\n]{1,512}))"""
+)
+
+#: Pass 2 catches exotic key spellings the alternation cannot express
+#: (fullwidth \uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44 and friends): the key is
+#: captured loosely and NFKC-folded before the same sensitive-name search.
+#: Non-matches come back unchanged; pass 1 has already scrubbed anything
+#: ASCII inside them.  The bare-value class here stays tight (no spaces) so
+#: an unchanged match spans as little as possible.
+_FOLDED_SECRET_PAIR = re.compile(
+    r"""(?i)(["'])([^"']{1,64}?)\1\s*[:=]\s*"""
+    r"""(?:"((?:\\.|[^"\\]){1,512})"|'((?:\\.|[^'\\]){1,512})'|([^\s"',;}&<>]{1,512}))"""
+)
+_SECRET_KEY_RE = re.compile(_SECRET_KEY, re.IGNORECASE)
+
+#: Inline pairs keep their anchored context character: values may contain
+#: spaces now (F6) but stop at & and # so "?token=a&user=b" cannot swallow
+#: the next pair.
+_INLINE_SECRET_PAIR = re.compile(
+    r"(?i)([?&#\s])(" + _SECRET_KEY + r")=([^&#,;{}\"'<>\r\n]{1,512})"
 )
 
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
@@ -102,11 +127,21 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
-def _json_secret_sub(match: "re.Match[str]") -> str:
-    quote = match.group(2) or ""
-    value_group = 3 if match.group(3) is not None else 4
-    head = match.group(0)[: match.start(value_group) - match.start(0)]
-    return head + "[REDACTED]" + quote
+def _pair_sub(match: "re.Match[str]", check_key: bool = False) -> str:
+    """Mask the value of a matched pair; quotes and surroundings survive."""
+    if check_key and not _is_secret_key(match.group(2)):
+        return match.group(0)
+    value_group = next((group for group in (3, 4, 5) if match.group(group) is not None), None)
+    if value_group is None:
+        return match.group(0)
+    start = match.start(value_group) - match.start(0)
+    end = match.end(value_group) - match.start(0)
+    return match.group(0)[:start] + "[REDACTED]" + match.group(0)[end:]
+
+
+def _is_secret_key(name: str) -> bool:
+    """Sensitive-name search on the NFKC-folded key (kills fullwidth forms)."""
+    return bool(_SECRET_KEY_RE.search(unicodedata.normalize("NFKC", str(name))))
 
 
 def redact_text(text: str, enabled: bool = True) -> str:
@@ -123,7 +158,8 @@ def redact_text(text: str, enabled: bool = True) -> str:
             out = pattern.sub(lambda m: m.group(1) + "[REDACTED:url_credentials]@", out)
         else:
             out = pattern.sub(f"[REDACTED:{label}]", out)
-    out = _JSON_SECRET_PAIR.sub(_json_secret_sub, out)
+    out = _JSON_SECRET_PAIR.sub(_pair_sub, out)
+    out = _FOLDED_SECRET_PAIR.sub(lambda m: _pair_sub(m, check_key=True), out)
     out = _INLINE_SECRET_PAIR.sub(lambda m: m.group(1) + m.group(2) + "=[REDACTED]", out)
     return sanitize_text(out)
 
@@ -133,10 +169,24 @@ def _sensitive_key(key: str) -> bool:
 
 
 def _redact_query(query: str, enabled: bool) -> str:
-    def replace(match: "re.Match[str]") -> str:
-        key, value = match.group(1), match.group(2)
-        return f"{key}=[REDACTED]" if _sensitive_key(key) else f"{key}={redact_text(value, enabled)}"
-    return _QUERY_PAIR.sub(replace, query)
+    """Linear per-pair query redaction.
+
+    F4: the old ``_QUERY_PAIR`` regex backtracked per start position and
+    burned ~20 s of CPU on a 400 KB separator-less query — a hostile page
+    could stall a whole scan with one crafted URL.  Splitting on the
+    separators is O(n) and preserves the ``key=[REDACTED]`` output format.
+    """
+    parts = []
+    for segment in query.split("&"):
+        if "=" not in segment:
+            parts.append(segment)
+            continue
+        key, value = segment.split("=", 1)
+        if _sensitive_key(key):
+            parts.append(f"{key}=[REDACTED]")
+        else:
+            parts.append(f"{key}={redact_text(value, enabled)}")
+    return "&".join(parts)
 
 
 def redact_url(url: str, enabled: bool = True) -> str:
