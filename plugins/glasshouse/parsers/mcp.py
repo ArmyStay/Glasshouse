@@ -83,7 +83,7 @@ def parse(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
             if key in ("text", "value"):
                 shown.append(key + "=[REDACTED]" if redact else key + "=" + sanitize_text(str(value)))
             else:
-                shown.append(key + "=" + sanitize_text(str(value))[:80])
+                shown.append(key + "=" + redact_text(str(value), redact)[:80])
         detail = ", ".join(shown)[:400]
 
     action = Action("mcp", "call", "tools/call:" + tool, kind, target, detail, risk,

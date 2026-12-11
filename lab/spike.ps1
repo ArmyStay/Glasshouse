@@ -189,6 +189,17 @@ try {
     $verdict.criteria.handle_transport_resolved = ((& $count { $_.source -eq "handles" }) -gt 0)
     $verdict.criteria.netscan_listeners_found = ((& $count { $_.method -eq "TCP.debug_listener" }) -gt 0)
     $verdict.criteria.sequence_finding_emitted = ((& $count { $_.source -eq "sequence-rules" }) -gt 0)
+    # Depth-plan verdict fields (socket pair gate + driver-script join).
+    # New [ordered] keys must use indexer syntax — property syntax only sets
+    # existing keys.
+    $verdict.criteria["socket_pair_resolved"] = ((& $count { $_.flags -contains "debug_client_pairing" }) -gt 0)
+    $verdict.criteria["driver_script_resolved"] = ((& $count { $_.method -eq "VAD.mapped_script" }) -gt 0)
+    # Scan coverage as data: carried on the scan-coverage record and mirrored
+    # into verdict.json so the docs paragraph can quote the real number.
+    $coverageRecord = @($records | Where-Object { $_.source -eq "scan-coverage" }) | Select-Object -First 1
+    if ($coverageRecord -and $coverageRecord.coverage) {
+        $verdict["coverage"] = $coverageRecord.coverage
+    }
     if ($ExpectNegative) {
         $unexpected = (& $count { $_.framework -in @("cdp", "playwright") -or $_.source -eq "handles" })
         $verdict.criteria.negative_control_clean = ($unexpected -eq 0)
@@ -210,6 +221,7 @@ try {
     if ($canaryPath) { $summary.Add("- Canary verification: enabled (high-entropy file; `canary.match` rows carry salted digests only; the canary file path is deliberately not recorded in shareable output)") }
     $summary.Add("- Core: mem.elf")
     $summary.Add("- JSONL records: $($records.Count)")
+    if ($coverageRecord -and $coverageRecord.detail) { $summary.Add("- Scan coverage: $($coverageRecord.detail)") }
     $summary.Add("- Caveat: a negative recovery result does not prove that the activity never occurred.")
     $summary.Add("")
     $summary.Add("## Counts by source")

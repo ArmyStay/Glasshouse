@@ -211,3 +211,66 @@ def test_client_pair_to_flagless_listener_stays_weak(monkeypatch):
     assert "PID 4412 is the client of PID 6104's debug port 9222" in clients[0][2].detail
     assert "no_debug_port_flag" in clients[0][2].flags
     assert clients[0][2].confidence == 0.45
+
+
+def test_socket_pair_resolved_by_4tuple_without_declared_port(monkeypatch):
+    # The socket pair is the gate; the cmdline port is corroboration only.
+    # A flagless listener (in-process CDP enablement — nothing to grep for)
+    # paired over the full 4-tuple still names both owners and carries
+    # socket_4tuple_pair, at the honest no_debug_port_flag tier.  The port is
+    # ABSENT from every command line here.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(6104, 9222, 0, "LISTEN"),
+            FakeEndpoint(4412, 51000, 9222, "ESTABLISHED"),
+            FakeEndpoint(6104, 9222, 51000, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {6104: ("chrome.exe", "chrome.exe")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {4412: ("python.exe", "driver")})
+    clients = [row for row in rows if row[0] == 4412]
+    assert len(clients) == 1
+    assert "PID 4412 is the client of PID 6104's debug port 9222" in clients[0][2].detail
+    assert "socket_4tuple_pair" in clients[0][2].flags
+    assert "no_debug_port_flag" in clients[0][2].flags
+    assert "connection_state_established" in clients[0][2].flags
+    assert clients[0][2].confidence == 0.45
+
+
+def test_socket_pair_with_weak_connection_state_is_flagged(monkeypatch):
+    # A paired socket whose client side is TIME_WAIT is weaker evidence than
+    # ESTABLISHED on both ends — the weaker state is named in flags, not
+    # hidden in prose, and the established tier only applies when both ends
+    # say ESTABLISHED.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(6104, 9222, 0, "LISTEN"),
+            FakeEndpoint(4412, 51000, 9222, "TIME_WAIT"),
+            FakeEndpoint(6104, 9222, 51000, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {6104: ("chrome.exe", "chrome.exe --remote-debugging-port=9222")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {4412: ("python.exe", "driver")})
+    client = next(row for row in rows if row[0] == 4412)
+    assert "socket_4tuple_pair" in client[2].flags
+    assert "connection_state_weak" in client[2].flags
+    assert "connection_state_established" not in client[2].flags
+    assert client[2].confidence == 0.65
+
+
+def test_declared_port_with_missing_listener_is_corroborated_not_paired(monkeypatch):
+    # Netscan lost the listener row but the client endpoint survives: the
+    # cmdline-declared port corroborates the endpoint (cmdline_port_corroborated),
+    # the row says the listener owner was not identified — it does NOT invent
+    # a pair.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    objs = [FakeEndpoint(4412, 51000, 9222, "ESTABLISHED")]
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan", lambda *args: iter(objs))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {6104: ("chrome.exe", "chrome.exe --remote-debugging-port=9222")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, {4412: ("python.exe", "driver")})
+    client = next(row for row in rows if row[0] == 4412)
+    assert "cmdline_port_corroborated" in client[2].flags
+    assert "socket_4tuple_pair" not in client[2].flags
+    assert "listener owner not identified" in client[2].detail

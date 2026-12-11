@@ -27,6 +27,7 @@
 | Gap | Consequence | Kind |
 |---|---|---|
 | Renamed driver whose only link is a shared pipe | handle walks cover browser-shaped processes, their parents, and processes with real role evidence; a renamed binary reachable only through a pipe handle is outside the walk scope | **known evasion** |
+| Anonymous pipe *end* pairing | the file-object join finds duplicated/inherited handles and named pipes; the two ends of a `CreatePipe` pipe are two distinct `_FILE_OBJECT`s and need a `FsContext2` data-queue join (planned, mechanism unverified — see `DEPTH_PLAN.md` item 3) | scope limit |
 | Gecko/WebKit protocol carving (Marionette / WebDriver BiDi / Juggler) | Firefox-driven sessions are identified at the transport level and via controller-side Playwright/MCP records; browser-side messages are not parsed | scope limit |
 | Windows 10+ memory compression | idle browser pages may be compressed and read back as **unreadable — never "absent"**. Capture while the agent session is live (the lab harness does) | platform limitation |
 | Overwritten / paged-out bytes | same: unreadable is not absent | platform limitation |

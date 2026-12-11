@@ -100,6 +100,14 @@ explains everything in plain language.
    Check the host firewall allows **only** this disposable lab traffic. Never
    expose that server to a real network.
 
+10. [ ] **(Pre-work for `DEPTH_PLAN.md` item 3 — stretch.)** In the VM, run a
+    `CreatePipe` probe: hold both ends in one process, dump, and check
+    whether the two `_FILE_OBJECT`s share `FsContext2` (the NPFS data queue,
+    shared per instance) while `FsContext` differs (per-end). This settles
+    the join mechanism before any code exists. If they share it, the join is
+    a four-line comparison; if not, fall back to `_OBJECT_HEADER.NameInformation`
+    (both ends reference the same `\Device\NamedPipe\<name>`).
+
 ## Phase 2 — Do the first test run (THIS WEEK, not 28 Dec)
 
 1. [ ] From the repository root on the **host**, run:
