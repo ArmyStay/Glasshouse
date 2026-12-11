@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet Windows-validated.** Parsers, scanner, and attribution are implemented and covered by synthetic tests. The plugin registers correctly against `volatility3 2.28.2` but has not been run on a Windows memory image. A supplied report describes Linux Chromium experiments; the dumps were not included and have not been reproduced here. Read [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md) before quoting any number.
+> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The image and raw output are not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
 
 ## The problem
 
