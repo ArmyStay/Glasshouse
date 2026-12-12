@@ -120,3 +120,49 @@ noise.
 3. No paragraph → no claim in the write-up.
 4. Ordering: **the run first.** Then items land in the table's order, each
    gated individually.
+
+---
+
+## Review follow-ups (11 Dec 2026) — implemented vs deferred
+
+Implemented in the same branch as the review:
+
+| Finding | Change |
+|---|---|
+| Two install layouts, one unimportable | Intra-package imports are relative; `vol -p ./plugins` is the only supported run path, `pip install .` is library-only (test asserts the import works) |
+| Response pairing dead in production | `pair_responses(..., trusted_pids=...)` pairs only where the handle walk proved a debug pipe; `--stats` reports how many processes were trusted |
+| `max_scan` truncated only the head | Budget is split between a head and a tail window; `tail_window_scanned` and unparsed bytes are reported |
+| `HANDLE_ENTRY_CAP` could drop the debug pipe | Walk keeps pipe-shaped `File` handles first, then fills the cap; truncation warns with both counts |
+| `--handle-walk-timeout` had three defaults | One constant (`HANDLE_WALK_SECONDS = 120`) drives the requirement default, the config fallback and the per-process walk |
+| `_finding_confidence` scored unknown provenance as agreement | Diversity divides by known provenance; unknown records get a separate penalty; the file-backed penalty is applied once, on the action |
+| RWX treated as suspicious in browsers | RWX inside a browser is `rwx_region_browser_jit` at info level; only non-browser RWX raises risk |
+| `SENSITIVE_KINDS` vs `_sensitive_access` drifted | The rule now uses the shared set (screenshot/export/upload included; MCP page reads count via agent-intent flags) |
+| Dead `_looks_utf16le` | Removed; span parity is named and documented |
+| `[dev]` extras missed `hypothesis` | Added, matching `requirements-dev.txt` |
+| `corroboration` always empty | `parsers/corroboration.py` links independent layers per process and derives a capped confidence increment |
+| Network rows flooded by Chrome services | Unflagged listeners on Cast/mDNS/SSDP/XMPP ports are skipped and counted |
+| Pool-scanned ghosts inherited reused page tables | `psscan` processes whose VADs start outside user space are skipped with a warning |
+
+Deferred, in the order they should be attempted:
+
+1. **Negative-control baseline first (any image).** Capture a clean, no-agent
+   run and store it versioned with the image hash. This is the measuring stick
+   for every selection change below; capturing it after the changes means the
+   comparison has to be redone.
+2. **`FsContext` / `NAMED_PIPE_CREATED` creator check.** Small probe, not a
+   campaign: the structure is in vol3's Windows symbol tables and the
+   `_FILE_OBJECT` layout is stable across XP/10/11. Read the creating PID and
+   require the non-browser end to be the creator or the browser's parent. It
+   matters *before* the walk inversion, because the inversion surfaces renamed
+   controllers that the unnamed-pipe suppression would otherwise drop.
+3. **Browser-first handle walk (circularity).** Walk browser tables first,
+   collect pipe object addresses, then walk the rest and early-exit on a hit.
+   Changes the false-positive surface, so diff it against the baseline from (1).
+- **PSL preview hosts.** Comparing on the apex of the shared registrable domain
+  and flagging `*.vercel.app`-style previews is a rule-semantics change; today
+  each preview is a distinct site, which can produce a "new origin" finding.
+- **V8 heap walk, `DevToolsActivePort` carving, `trace.zip` inflation, AFD
+  socket join, Sigma export.** Each is a real capability gain and a project of
+  its own; none is claimed.
+- **A Win10/11 image with a live Chrome agent.** The XP Cridex image cannot
+  demonstrate the thesis (IE only, no CDP); this remains the gating artifact.

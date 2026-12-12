@@ -98,7 +98,12 @@ def test_hits_carry_their_vad_region_and_provenance_lowers_confidence(monkeypatc
     rwx = Region(0x2000, 0x100, True, "", "PAGE_EXECUTE_READWRITE")
     action2 = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE)
     controlplane.ControlPlane._annotate_hit(Hit(0x2010, action2, rwx))
-    assert "rwx_region" in action2.flags
+    assert "rwx_region" in action2.flags and action2.risk.value == "medium"
+    # Inside a browser the same protection is ordinary V8 JIT, not a finding.
+    browser_action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE)
+    controlplane.ControlPlane._annotate_hit(Hit(0x2010, browser_action, rwx), jit_expected=True)
+    assert "rwx_region_browser_jit" in browser_action.flags
+    assert browser_action.risk.value == "info" and "rwx_region" not in browser_action.flags
 
 
 def test_child_signals_select_an_unlabelled_runtime_as_controller():
@@ -125,7 +130,7 @@ def test_image_from_command_recovers_argv0_and_basenames():
     assert image_from_command("") == ""
 
 
-def test_commit_charge_is_separate_from_unknown_mapping_gap(monkeypatch):
+def test_commit_charge_and_missing_charge_are_reported_separately(monkeypatch):
     from volatility3.plugins.glasshouse.parsers.scan import coverage_record
     vad = FakeVad(0x1000, 0x10000)
     vad.get_commit_charge = lambda: 2
@@ -137,9 +142,7 @@ def test_commit_charge_is_separate_from_unknown_mapping_gap(monkeypatch):
     assert cov['unreadable_bytes'] == 0
     assert cov['by_reason']['mapping_gap_unknown'] == 0x10000
     assert 'unclassified mapping gaps' in cov['detail']
-
-
-def test_missing_commit_charge_is_not_reported_as_zero(monkeypatch):
+    # A VAD without a usable commit charge is counted, never assumed zero.
     plugin, proc, _layer = _fake_plugin(monkeypatch, [], [FakeVad(0x1000, 0x10000)])
     _, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
     assert stats['vad_commit_unknown_vads'] == 1
@@ -156,3 +159,60 @@ def test_pid_generation_collision_and_parent_lifetimes_are_conservative():
     assert not controlplane._valid_parent_lifetime(300, 200, None)
     assert not controlplane._valid_parent_lifetime(100, 200, 150)
     assert not controlplane._valid_parent_lifetime(None, 200, None)
+
+
+def test_anchor_spray_in_process_memory_still_recovers_cdp(monkeypatch, caplog):
+    # Real _scan_process path: a page-shaped spray must not stop the region
+    # before the genuine record, and the cut-off must be logged.
+    spray = b' '.join(b'"apiName":"page_' + str(i).encode() + b'"' for i in range(1030))
+    message = b'{"id":1,"method":"Page.navigate","params":{"url":"https://example.com"}}'
+    data = spray + b' ' + message
+    plugin, proc, _layer = _fake_plugin(
+        monkeypatch, [(0x1000, len(data))], [FakeVad(0x1000, len(data))], data=data)
+    with caplog.at_level("WARNING"):
+        hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
+    assert [hit.action.method for hit in hits] == ['Page.navigate']
+    assert stats['anchors_dropped_by_parser']['playwright'] > 0
+    assert stats['truncated_regions'] == 1
+    assert any('anchor budget' in record.message for record in caplog.records)
+
+
+def test_pool_scan_ghost_with_reused_page_table_is_not_scanned(monkeypatch):
+    data = b'{"id":1,"method":"Page.navigate","params":{}}'
+    plugin, proc, _layer = _fake_plugin(monkeypatch, [(0x1000, len(data))], [FakeVad(0x1000, len(data))], data=data)
+    plugin._proc_origins = {10: "psscan"}
+    monkeypatch.setattr(controlplane, "_USER_SPACE_LIMIT", 0x100)  # synthetic: VADs look "kernel"
+    hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, "ghost.exe")
+    assert hits == [] and stats == {}
+
+
+def test_jit_expected_covers_browsers_and_runtimes_but_not_cpython():
+    from volatility3.plugins.glasshouse import controlplane as cp
+    assert cp._jit_expected("browser", "chrome.exe")
+    assert cp._jit_expected("controller", "node.exe")
+    assert cp._jit_expected("controller", "powershell.exe")
+    assert not cp._jit_expected("controller", "python.exe")
+
+
+def test_user_space_limit_follows_the_layer_architecture():
+    from volatility3.plugins.glasshouse import controlplane as cp
+
+    class Layer:
+        def __init__(self, arch): self.metadata = {"architecture": arch}
+
+    class Context:
+        def __init__(self, arch): self.layers = {"proc": Layer(arch)}
+
+    assert cp._user_space_limit(Context("Intel32"), "proc") == 0x80000000
+    assert cp._user_space_limit(Context("Intel64"), "proc") == 0x800000000000
+
+
+def test_renderer_demotion_and_file_backed_discount_both_apply():
+    from volatility3.plugins.glasshouse import controlplane as cp
+    region = Region(0x1000, 0x100, True, r"C:\cache\page.html", "PAGE_READWRITE")
+    action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE, confidence=1.0)
+    cp._demote_renderer_content(action)
+    cp.ControlPlane._annotate_hit(Hit(0x1010, action, region))
+    assert "renderer_content_may_be_untrusted" in action.flags
+    assert "file_backed_evidence" in action.flags
+    assert action.confidence == 0.18   # capped at 0.3, then file-backed ×0.6

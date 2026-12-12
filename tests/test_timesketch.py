@@ -35,7 +35,18 @@ def test_timesketch_message_is_sanitised():
     assert "\x1b" not in fields["message"]
 
 
-def test_timesketch_time_field_never_raises():
+def test_timesketch_epoch_inputs_are_parsed_or_rejected_without_raising():
+    # A flow-style epoch string is accepted ...
+    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
+                                            "method": "y", "target": "", "risk": "low",
+                                            "time": "1765200000123"})
+    assert fields.get("datetime") == "2025-12-08T13:20:00.123000+00:00"
+    # ... an out-of-range one is dropped rather than wrapped ...
+    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
+                                            "method": "y", "target": "", "risk": "low",
+                                            "time": 1e308})
+    assert "datetime" not in fields
+    # ... and no hostile shape may raise.
     for weird in ("1765200000123", 1e308, float("nan"), object(), True, [1], {"t": 1}):
         record = {"pid": 1, "process": "a.exe", "action": "type", "method": "Input.insertText",
                   "target": "", "risk": "low", "time": weird}
@@ -43,21 +54,7 @@ def test_timesketch_time_field_never_raises():
         assert "message" in fields and "timestamp_desc" in fields
 
 
-def test_timesketch_accepts_string_epoch():
-    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
-                                            "method": "y", "target": "", "risk": "low",
-                                            "time": "1765200000123"})
-    assert fields.get("datetime") == "2025-12-08T13:20:00.123000+00:00"
-
-
-def test_timesketch_rejects_out_of_range_epoch_without_datetime():
-    fields = controlplane.timesketch_fields({"pid": 1, "process": "a.exe", "action": "x",
-                                            "method": "y", "target": "", "risk": "low",
-                                            "time": 1e308})
-    assert "datetime" not in fields
-
-
-def test_timesketch_falls_back_to_process_create_time():
+def test_timesketch_fallback_time_and_description():
     # Timesketch rows require datetime; rows without wall-clock times fall
     # back to the process create time and say so in timestamp_desc.
     record = {"pid": 7, "process": "chrome.exe", "action": "transport",
@@ -65,32 +62,26 @@ def test_timesketch_falls_back_to_process_create_time():
     fields = controlplane.timesketch_fields(record, fallback_when=1765200000123)
     assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
     assert "fallback" in fields["timestamp_desc"] and "create time" in fields["timestamp_desc"]
-
-
-def test_timesketch_fallback_desc_is_preserved_verbatim():
-    record = {"pid": 7, "process": "chrome.exe", "action": "network",
-              "method": "TCP.debug_listener", "target": "", "risk": "low", "time": None}
+    # A supplied description is preserved verbatim (the image-capture case).
     fields = controlplane.timesketch_fields(
-        record, fallback_when=1765200000123,
+        {"pid": 7, "process": "chrome.exe", "action": "network", "method": "TCP.debug_listener",
+         "target": "", "risk": "low", "time": None},
+        fallback_when=1765200000123,
         fallback_desc="image capture time used as fallback; no wall-clock time recovered from the record")
     assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
     assert fields["timestamp_desc"] == "image capture time used as fallback; no wall-clock time recovered from the record"
 
 
-def test_timesketch_prefers_wall_clock_over_fallback():
+def test_timesketch_prefers_wall_clock_and_rejects_bad_fallbacks():
     record = {"pid": 7, "process": "chrome.exe", "action": "x", "method": "y",
               "target": "", "risk": "low", "time": 1765200000123}
     fields = controlplane.timesketch_fields(record, fallback_when=1)
     assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
     assert "wall-clock" in fields["timestamp_desc"] and "fallback" not in fields["timestamp_desc"]
-
-
-def test_timesketch_fallback_is_also_defensive():
     # Bad fallback values must not raise and must not invent a datetime.
-    record = {"pid": 7, "process": "chrome.exe", "action": "x", "method": "y",
-              "target": "", "risk": "low", "time": None}
+    untimed = dict(record, time=None)
     for weird in (1e308, float("nan"), object(), "not-a-time", True):
-        fields = controlplane.timesketch_fields(record, fallback_when=weird)
+        fields = controlplane.timesketch_fields(untimed, fallback_when=weird)
         assert "datetime" not in fields
         assert "memory-offset only" in fields["timestamp_desc"]
 

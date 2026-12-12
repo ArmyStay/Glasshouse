@@ -76,3 +76,17 @@ def test_rejects_invalid_span():
         assert "non-negative" in str(error)
     else:
         raise AssertionError("negative span must be rejected")
+
+
+def test_screenshot_loop_does_not_saturate_the_sensitive_transfer_rule():
+    from glasshouse.parsers.model import Kind
+    nav = record(50, 0x1000, "Page.frameNavigated", Kind.NAVIGATE, "https://portal.example/home")
+    shots = [record(50, 0x1100 + index, "Page.captureScreenshot", Kind.SCREENSHOT)
+             for index in range(40)]
+    request = record(50, 0x9000, "Network.requestWillBeSent", Kind.NETWORK,
+                     "https://collector.example/ingest")
+    assert find_possible_sensitive_transfer([nav] + shots + [request]) == []
+    # A cookie read still completes the sequence.
+    read = record(50, 0x2000, "Storage.getCookies", Kind.READ_COOKIES)
+    findings = find_possible_sensitive_transfer([nav, read, request])
+    assert len(findings) == 1

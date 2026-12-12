@@ -12,6 +12,10 @@ memory sample is a **required submission artifact**.
 
 **THE PLAN — read this before touching anything:**
 
+0. Before any further code: capture the **negative control** (a clean browser
+   image with no agent, stored with its image hash) so later selection changes
+   have a measured baseline. Then the Win10/11 positive run below.
+
 1. Verify the tested checkout, then rerun the command-line fix on Cridex.
 2. Inspect process-layer types for failing active and pool-scanned processes.
 3. Run the controlled Windows automation lab: `lab/check.ps1`, then

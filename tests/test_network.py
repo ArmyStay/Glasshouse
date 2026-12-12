@@ -274,3 +274,18 @@ def test_declared_port_with_missing_listener_is_corroborated_not_paired(monkeypa
     assert "cmdline_port_corroborated" in client[2].flags
     assert "socket_4tuple_pair" not in client[2].flags
     assert "listener owner not identified" in client[2].detail
+
+
+def test_known_browser_service_port_is_not_reported_as_debug_listener(monkeypatch):
+    # Chrome's Cast (8008/8009), mDNS (5353) and SSDP (1900) listeners used to
+    # become no_debug_port_flag rows on every image.
+    monkeypatch.setattr(controlplane.network, "_TCP_ENDPOINT", FakeEndpoint)
+    monkeypatch.setattr(controlplane.network, "_TCP_LISTENER", FakeListener)
+    monkeypatch.setattr(controlplane.netscan.NetScan, "create_netscan_symbol_table", lambda *args: "table")
+    monkeypatch.setattr(controlplane.netscan.NetScan, "scan",
+                        lambda *args: iter([FakeListener(5, 8008), FakeListener(5, 8080)]))
+    plugin = SimpleNamespace(context=object(), config={"kernel": "kernel"}, config_path="path")
+    browser = {5: ("chrome.exe", "chrome.exe")}
+    rows = controlplane.ControlPlane._network_actions(plugin, browser, browser)
+    assert [row[2].target.rsplit(":", 1)[-1] for row in rows] == ["8080"]
+    assert plugin._network_service_ports == {8008: 1}

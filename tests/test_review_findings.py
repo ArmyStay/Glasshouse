@@ -193,3 +193,27 @@ def test_cooccurrence_findings_are_bounded_by_the_number_of_sensitive_reads():
         else:
             records.append(_rec(9, off, "Network.requestWillBeSent", Kind.NETWORK, f"https://cdn{i % 13}.example/x{i}"))
     assert len(find_possible_sensitive_transfer(records)) <= reads
+
+
+def test_mcp_read_and_cdp_request_share_a_sequence_group():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins"))
+    from glasshouse.parsers import mcp
+    from glasshouse.parsers.model import Kind
+
+    call = mcp.parse({"method": "tools/call", "id": 1,
+                      "params": {"name": "browser_evaluate",
+                                 "arguments": {"function": "document.cookie",
+                                               "wallTime": 1765200000000}}})
+    assert call is not None and "cookie_access" in call.flags
+    nav = Action("cdp", "event", "Page.frameNavigated", Kind.NAVIGATE,
+                 target="https://portal.example/home", timestamp_ms=1765199999900)
+    request = Action("cdp", "command", "Network.requestWillBeSent", Kind.NETWORK,
+                     target="https://collector.example/ingest", timestamp_ms=1765200000200)
+    records = [EvidenceRecord(7, "chrome.exe", 0x1000, nav),
+               EvidenceRecord(7, "chrome.exe", 0x2000, call),
+               EvidenceRecord(7, "chrome.exe", 0x3000, request)]
+    findings = find_new_origin_after_sensitive(records)
+    assert len(findings) == 1
+    assert findings[0].evidence_offsets == (0x1000, 0x2000, 0x3000)

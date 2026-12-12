@@ -58,14 +58,6 @@ def test_cbor_blind_spot_is_identified():
     assert 'binary_cbor_transport_not_carved' in classification.evidence
 
 
-def test_anchor_limit_is_reported():
-    blob = b' '.join(b'{"id":1,"method":"Storage.getCookies","params":{}}' for _ in range(1030))
-    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))])
-    list(scanner.scan())
-    assert scanner.stats['truncated_regions'] == 1
-    assert 'scan truncated' in coverage_record([scanner.stats])['detail']
-
-
 def test_utf16_unicode_values_survive_recovery():
     message = json.dumps({'id': 2, 'method': 'Page.navigate', 'params': {'url': 'https://example.com/தமிழ்'}}, ensure_ascii=False)
     blob = b'ASCII heap' * 100 + message.encode('utf-16le') + b'\x00' * 64
@@ -115,3 +107,65 @@ def test_bidi_carves_spec_shapes_without_cross_protocol_pairing():
     assert hits[1].action.kind == Kind.READ_COOKIES
     assert hits[2].action.outcome == 'result'
     assert bidi.parse({'id': 1, 'method': 'bad.fake', 'params': {}}) is None
+
+
+def test_anchor_budget_truncates_visibly_and_cannot_starve_another_parser():
+    # A region whose own anchor budget is spent stops early and reports it.
+    blob = b' '.join(b'{"id":1,"method":"Storage.getCookies","params":{}}' for _ in range(1030))
+    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))])
+    list(scanner.scan())
+    assert scanner.stats['truncated_regions'] == 1
+    assert 'scan truncated' in coverage_record([scanner.stats])['detail']
+    # Page text full of playwright-shaped anchors used to consume the single
+    # shared budget and stop the region before the real CDP record was parsed.
+    spray = b' '.join(b'"apiName":"page_' + str(i).encode() + b'"' for i in range(1030))
+    real = b'{"id":7,"method":"Page.navigate","params":{"url":"https://example.com"}}'
+    blob = spray + b' ' + real
+    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))])
+    hits = list(scanner.scan())
+    assert [h.action.method for h in hits] == ['Page.navigate']
+    assert scanner.stats['anchors_dropped_by_parser']['playwright'] > 0
+    assert scanner.stats['anchor_budget_exhausted'] is True
+    assert coverage_record([scanner.stats])['anchor_budget_exhausted'] is True
+
+
+def test_unicode_escaped_mcp_anchor_is_recovered():
+    message = (b'{"\\u006dethod":"tools/call","id":1,"params":{"name":"browser_navigate",'
+               b'"arguments":{"url":"https://example.com"}}}')
+    hits = list(MemoryScanner(lambda o, n: message[o:o+n], [Region(0, len(message))]).scan())
+    assert [h.action.framework for h in hits] == ['mcp']
+    assert hits[0].action.target == 'https://example.com'
+
+
+def test_renderer_flagged_hit_is_never_correlated_with_agent_intent():
+    call = mcp.parse({'method': 'tools/call', 'params': {'name': 'browser_click',
+                     'arguments': {'element': 'Login', 'wallTime': 1_700_000_000_000}}})
+    page = Action('cdp', 'command', 'Input.dispatchMouseEvent', Kind.CLICK,
+                  timestamp_ms=1_700_000_000_000)
+    page.add_flag('task_toolbar_playwright')
+    page.add_flag('renderer_content_may_be_untrusted')
+    records = [EvidenceRecord(1, 'chrome', 1, call), EvidenceRecord(2, 'chrome', 2, page)]
+    assert mcp.correlate_agent_intent(records) == []
+    assert 'agent_correlated' not in page.flags
+
+
+def test_equally_close_agent_intent_candidates_are_marked_ambiguous():
+    call = mcp.parse({'method': 'tools/call', 'params': {'name': 'browser_click',
+                     'arguments': {'element': 'Login', 'wallTime': 1_700_000_000_000}}})
+    first = Action('cdp', 'command', 'Input.dispatchMouseEvent', Kind.CLICK, timestamp_ms=1_700_000_000_010)
+    second = Action('cdp', 'command', 'Input.dispatchMouseEvent', Kind.CLICK, timestamp_ms=1_700_000_000_020)
+    records = [EvidenceRecord(1, 'chrome', 1, call),
+               EvidenceRecord(1, 'chrome', 2, first), EvidenceRecord(1, 'chrome', 3, second)]
+    assert mcp.correlate_agent_intent(records) == []
+    assert 'agent_correlation_ambiguous' in call.flags
+    assert 'agent_correlated' not in first.flags and 'agent_correlated' not in second.flags
+
+
+def test_odd_offset_utf16_message_is_not_lost_to_misalignment():
+    message = json.dumps({'id': 31, 'method': 'Page.navigate',
+                          'params': {'url': 'https://odd.example/path'}}).encode('utf-16le')
+    blob = b'Q' + message + b'\x00' * 32
+    hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))]).scan())
+    assert len(hits) == 1
+    assert hits[0].action.target == 'https://odd.example/path'
+    assert hits[0].offset == 1

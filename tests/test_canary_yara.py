@@ -121,14 +121,21 @@ def test_yara_triage_offsets_and_region_scan():
     assert [(o, r, g) for o, r, g in results] == [(2, "evil_pattern", region), (10, "evil_pattern", region)]
 
 
-def test_yara_triage_overlaps_chunks_and_deduplicates():
+def test_yara_triage_recovers_chunk_boundary_matches_once():
     triage = YaraTriage(_StubRules(), source_label="stub")
-    # EVIL straddles the boundary between two 8-byte chunks
+    # EVIL straddles the boundary between two 8-byte chunks.
     blob = b"....EVIL....EVIL"
     region = Region(0, len(blob))
     results = triage.triage_regions(lambda o, n: blob[o:o + n], [region], chunk_size=8, overlap=4)
-    offsets = [item[0] for item in results]
-    assert offsets == [4, 12]  # both found, neither duplicated despite the overlap
+    assert [item[0] for item in results] == [4, 12]  # both found, neither duplicated
+    # Regression: the 64 KiB default overlap with a tiny chunk made the scan
+    # advance backwards (advance <= 0 -> break), so only the first chunk was
+    # examined and a chunk-boundary hit read as "missed".  That chunk/overlap
+    # combination never occurs in real use (1 MiB chunks, 64 KiB overlap);
+    # the overlap is now clamped below the chunk size.
+    blob = b"." * 108 + b"EVIL" + b"." * 20  # EVIL straddles the 110-byte boundary
+    results = triage.triage_regions(lambda o, n: blob[o:o + n], [Region(0, len(blob))], chunk_size=110)
+    assert [item[0] for item in results] == [108]
 
 
 def test_yara_triage_counts_errors_instead_of_swallowing_them():

@@ -9,10 +9,10 @@ description = "Volatility 3 plugin for recovering browser automation control-pla
 readme = "README.md"
 requires-python = ">=3.10"
 license = { file = "LICENSE" }
-dependencies = ["volatility3==2.28.2"]
+dependencies = ["volatility3>=2.28,<3"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "hypothesis>=6.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
