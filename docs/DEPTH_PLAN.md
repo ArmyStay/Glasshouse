@@ -143,17 +143,21 @@ Implemented in the same branch as the review:
 | Network rows flooded by Chrome services | Unflagged listeners on Cast/mDNS/SSDP/XMPP ports are skipped and counted |
 | Pool-scanned ghosts inherited reused page tables | `psscan` processes whose VADs start outside user space are skipped with a warning |
 
-Deferred, with the reason each needs its own decision or a lab run:
+Deferred, in the order they should be attempted:
 
-- **Browser-first handle walk (circularity).** Walking browser tables first and
-  joining object addresses into a second pass is the right inversion, but it
-  changes the selection story: a renamed binary could become a candidate
-  without any name or command-line signal. Worth doing with the negative lab
-  run in hand so the new false-positive surface is measured.
-- **`FsContext` named-pipe creator checks.** Reading `NAMED_PIPE_CREATED` and
-  requiring the non-browser end to be the creator or the browser's parent would
-  remove the inherited-stdio class instead of suppressing unnamed pipes. Needs
-  symbol-offset validation on XP/10/11 before it can be trusted.
+1. **Negative-control baseline first (any image).** Capture a clean, no-agent
+   run and store it versioned with the image hash. This is the measuring stick
+   for every selection change below; capturing it after the changes means the
+   comparison has to be redone.
+2. **`FsContext` / `NAMED_PIPE_CREATED` creator check.** Small probe, not a
+   campaign: the structure is in vol3's Windows symbol tables and the
+   `_FILE_OBJECT` layout is stable across XP/10/11. Read the creating PID and
+   require the non-browser end to be the creator or the browser's parent. It
+   matters *before* the walk inversion, because the inversion surfaces renamed
+   controllers that the unnamed-pipe suppression would otherwise drop.
+3. **Browser-first handle walk (circularity).** Walk browser tables first,
+   collect pipe object addresses, then walk the rest and early-exit on a hit.
+   Changes the false-positive surface, so diff it against the baseline from (1).
 - **PSL preview hosts.** Comparing on the apex of the shared registrable domain
   and flagging `*.vercel.app`-style previews is a rule-semantics change; today
   each preview is a distinct site, which can produce a "new origin" finding.

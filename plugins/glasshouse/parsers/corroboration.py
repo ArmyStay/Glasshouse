@@ -80,7 +80,10 @@ def attach_corroboration(rows: Iterable[Dict[str, Any]], *, bump: float = 0.15) 
             if flag not in flags:
                 flags.append(flag)
         try:
-            row["confidence"] = round(min(1.0, float(row.get("confidence") or 0.0) + bump * len(peers)), 2)
+            # Distinct layers, capped: five agreeing layers must not turn a
+            # weak row into certainty.
+            row["confidence"] = round(
+                min(1.0, float(row.get("confidence") or 0.0) + min(0.3, bump * len(peers))), 2)
         except (TypeError, ValueError):
             pass
         updated += 1

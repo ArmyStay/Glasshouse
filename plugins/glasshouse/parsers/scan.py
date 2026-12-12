@@ -251,16 +251,25 @@ class MemoryScanner:
             else:
                 windows = [(0, budget)]
             positions = []
-            for window_start, window_end in windows:
+            for window_index, (window_start, window_end) in enumerate(windows):
                 cursor = window_start
                 while cursor < window_end:
                     length = min(self.chunk_size, region.size - cursor, window_end - cursor)
                     if length <= 0:
                         break
-                    positions.append((cursor, length, window_end))
+                    positions.append((cursor, length, window_end, window_index))
                     cursor += step
             covered_until = 0
-            for rel, length, window_end in positions:
+            active_window = -1
+            skipped_window = -1
+            for rel, length, window_end, window_index in positions:
+                if window_index != active_window:
+                    active_window = window_index
+                    # Each window gets its own parse budget: a dense head must
+                    # not make the tail unreachable exactly where it matters.
+                    remaining_anchors = {name: self.anchor_budget for name in parser_names.values()}
+                if window_index == skipped_window:
+                    continue
                 try:
                     data = self.read(region.start + rel, length)
                 except Exception as exc:
@@ -307,8 +316,10 @@ class MemoryScanner:
                         merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), phase)
                     else:
                         merged.append((lo, hi, phase))
-                # ``_parity`` is the alignment phase that grouped this span;
-                # the expansion below re-establishes it from the bytes.
+                # ``parity`` only groups windows; it is not re-applied here.
+                # The span start is already aligned to the marker's phase
+                # (``lo += (pos - lo) % 2`` above), so inside ``raw`` the first
+                # code unit is at index 0 and the expansion phase is 0.
                 for lo, hi, _parity in merged:
                     raw = data[lo:hi]
                     workspaces.append((_expand_utf16le(raw, 0), lo, _utf16_map(0, len(raw) // 2 * 2)))
@@ -392,9 +403,10 @@ class MemoryScanner:
                                 self.stats["truncated_regions"] += 1
                                 region_truncated = True
                 if not any(remaining_anchors.values()):
-                    # Every parser has spent its parse budget for this region.
-                    # Stop reading it, but record where scanning stopped and
-                    # how much was left unparsed so the gap can be targeted.
+                    # Every parser has spent this window's parse budget.  Stop
+                    # reading the window, record where scanning stopped, and
+                    # let the next window (the tail) start with a fresh budget.
                     self.stats["bytes_unscanned_after_anchor_budget"] += max(0, window_end - covered_until)
                     self.stats["resume_offsets"].append(region.start + covered_until)
-                    break
+                    skipped_window = window_index
+                    continue

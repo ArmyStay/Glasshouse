@@ -159,3 +159,13 @@ def test_equally_close_agent_intent_candidates_are_marked_ambiguous():
     assert mcp.correlate_agent_intent(records) == []
     assert 'agent_correlation_ambiguous' in call.flags
     assert 'agent_correlated' not in first.flags and 'agent_correlated' not in second.flags
+
+
+def test_odd_offset_utf16_message_is_not_lost_to_misalignment():
+    message = json.dumps({'id': 31, 'method': 'Page.navigate',
+                          'params': {'url': 'https://odd.example/path'}}).encode('utf-16le')
+    blob = b'Q' + message + b'\x00' * 32
+    hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))]).scan())
+    assert len(hits) == 1
+    assert hits[0].action.target == 'https://odd.example/path'
+    assert hits[0].offset == 1

@@ -83,9 +83,11 @@ class Action:
     #: A command without a recovered response is an *attempt*; only a paired
     #: "result" proves the browser accepted it.
     outcome: Optional[str] = None
-    #: Schema allowance for future corroboration links (e.g. a YARA or
-    #: scanner hit backing this record).  Always emitted as an empty list
-    #: today; no behavior attached.
+    #: Independent backing for this record, filled by
+    #: ``parsers.corroboration.attach_corroboration``: one entry per other
+    #: evidence layer of the same process (``kernel_handle``,
+    #: ``network_socket``, ``vad_section``, ``protocol_record``, ``canary``).
+    #: Agreement adds a small, capped confidence increment; it is not proof.
     corroboration: List[Any] = field(default_factory=list)
 
     def add_flag(self, flag: str, risk: Optional[Risk] = None) -> None:

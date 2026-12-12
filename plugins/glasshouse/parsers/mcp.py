@@ -38,6 +38,7 @@ _TOOL_KIND = {
     "fill": (Kind.TYPE, Risk.MEDIUM),
     "handle_dialog": (Kind.TYPE, Risk.LOW),
     "evaluate_script": (Kind.EVALUATE, Risk.MEDIUM),
+    "evaluate": (Kind.EVALUATE, Risk.MEDIUM),  # Playwright MCP: browser_evaluate
     "run_script": (Kind.EVALUATE, Risk.MEDIUM),
     "take_screenshot": (Kind.SCREENSHOT, Risk.MEDIUM),
     "take_snapshot": (Kind.READ_PAGE, Risk.MEDIUM),

@@ -288,4 +288,4 @@ def test_known_browser_service_port_is_not_reported_as_debug_listener(monkeypatc
     browser = {5: ("chrome.exe", "chrome.exe")}
     rows = controlplane.ControlPlane._network_actions(plugin, browser, browser)
     assert [row[2].target.rsplit(":", 1)[-1] for row in rows] == ["8080"]
-    assert plugin._network_service_ports == [8008]
+    assert plugin._network_service_ports == {8008: 1}

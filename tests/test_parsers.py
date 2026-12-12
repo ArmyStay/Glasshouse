@@ -351,3 +351,22 @@ def test_coverage_summary_and_record_share_the_same_totals():
     assert record["by_reason"] == {"paged-out": 61 * mib, "transition": 19 * mib, "unmapped": 8 * mib}
     assert coverage_record([]) is None
     assert coverage_record(None) is None
+
+
+def test_dense_head_does_not_make_the_tail_unreachable():
+    chunk = 4096
+    spray = b' '.join(b'"apiName":"x_' + str(i).encode() + b'"' for i in range(1030))
+    message = b'{"id":77,"method":"Page.navigate","params":{"url":"https://tail.example"}}'
+    head = spray + b" " * (64 * 1024 - len(spray))
+    middle = b"M" * (128 * 1024)
+    tail = b"T" * 4096 + message + b"U" * (64 * 1024 - 4096 - len(message))
+    blob = head + middle + tail
+    scanner = MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))],
+                            chunk_size=chunk, overlap=0, max_scan=128 * 1024)
+    hits = list(scanner.scan())
+    assert [hit.action.message_id for hit in hits] == [77]      # tail reached after a dense head
+    assert scanner.stats["tail_window_scanned"] is True
+    # The head's playwright budget was spent, but the other parsers still had
+    # budget, so reads continued; the dropped anchors are reported either way.
+    assert scanner.stats["anchors_dropped_by_parser"]["playwright"] > 0
+    assert scanner.stats["truncated_regions"] == 1

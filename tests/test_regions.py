@@ -101,7 +101,7 @@ def test_hits_carry_their_vad_region_and_provenance_lowers_confidence(monkeypatc
     assert "rwx_region" in action2.flags and action2.risk.value == "medium"
     # Inside a browser the same protection is ordinary V8 JIT, not a finding.
     browser_action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE)
-    controlplane.ControlPlane._annotate_hit(Hit(0x2010, browser_action, rwx), browser_role=True)
+    controlplane.ControlPlane._annotate_hit(Hit(0x2010, browser_action, rwx), jit_expected=True)
     assert "rwx_region_browser_jit" in browser_action.flags
     assert browser_action.risk.value == "info" and "rwx_region" not in browser_action.flags
 
@@ -184,3 +184,35 @@ def test_pool_scan_ghost_with_reused_page_table_is_not_scanned(monkeypatch):
     monkeypatch.setattr(controlplane, "_USER_SPACE_LIMIT", 0x100)  # synthetic: VADs look "kernel"
     hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, "ghost.exe")
     assert hits == [] and stats == {}
+
+
+def test_jit_expected_covers_browsers_and_runtimes_but_not_cpython():
+    from volatility3.plugins.glasshouse import controlplane as cp
+    assert cp._jit_expected("browser", "chrome.exe")
+    assert cp._jit_expected("controller", "node.exe")
+    assert cp._jit_expected("controller", "powershell.exe")
+    assert not cp._jit_expected("controller", "python.exe")
+
+
+def test_user_space_limit_follows_the_layer_architecture():
+    from volatility3.plugins.glasshouse import controlplane as cp
+
+    class Layer:
+        def __init__(self, arch): self.metadata = {"architecture": arch}
+
+    class Context:
+        def __init__(self, arch): self.layers = {"proc": Layer(arch)}
+
+    assert cp._user_space_limit(Context("Intel32"), "proc") == 0x80000000
+    assert cp._user_space_limit(Context("Intel64"), "proc") == 0x800000000000
+
+
+def test_renderer_demotion_and_file_backed_discount_both_apply():
+    from volatility3.plugins.glasshouse import controlplane as cp
+    region = Region(0x1000, 0x100, True, r"C:\cache\page.html", "PAGE_READWRITE")
+    action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE, confidence=1.0)
+    cp._demote_renderer_content(action)
+    cp.ControlPlane._annotate_hit(Hit(0x1010, action, region))
+    assert "renderer_content_may_be_untrusted" in action.flags
+    assert "file_backed_evidence" in action.flags
+    assert action.confidence == 0.18   # capped at 0.3, then file-backed ×0.6

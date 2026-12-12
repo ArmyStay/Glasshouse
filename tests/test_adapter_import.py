@@ -40,3 +40,15 @@ def test_package_imports_without_the_volatility_plugin_namespace():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ControlPlane"
+
+
+def test_plugin_imports_through_the_volatility_plugin_path():
+    # The supported run path: Volatility discovers `volatility3.plugins.*`
+    # from the directory passed with `-p`, not from sys.path.
+    from pathlib import Path
+    import volatility3.plugins
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "plugins") not in volatility3.plugins.__path__:
+        volatility3.plugins.__path__.append(str(root / "plugins"))
+    import volatility3.plugins.glasshouse.controlplane as controlplane
+    assert controlplane.ControlPlane.__name__ == "ControlPlane"

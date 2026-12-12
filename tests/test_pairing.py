@@ -3,6 +3,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "plugins"))
+import volatility3.plugins
+volatility3.plugins.__path__.append(str(ROOT / "plugins"))
 
 from glasshouse.parsers import cdp
 from glasshouse.parsers.model import Action, Kind
@@ -71,9 +73,11 @@ def test_handle_proven_transport_pairs_ids_and_flags_trust():
     from glasshouse.parsers.rules import EvidenceRecord
     command = Action("cdp", "command", "Storage.getCookies", Kind.READ_COOKIES, message_id=9)
     denied = cdp.responses.parse({"id": 9, "error": {"code": -32601, "message": "denied"}})
+    browser_side = Action("cdp", "event", "Page.loadEventFired", Kind.OTHER)
     records = [EvidenceRecord(4412, "python.exe", 1, command),
-               EvidenceRecord(4412, "python.exe", 2, denied)]
-    assert pair_responses(records, trusted_pids={4412}) == 1
+               EvidenceRecord(4412, "python.exe", 2, denied),
+               EvidenceRecord(6104, "chrome.exe", 3, browser_side)]
+    assert pair_responses(records, trusted_pairs=[(4412, 6104)]) == 1
     assert command.outcome == "error" and "command_error" in command.flags
     assert "transport_trusted_by_handle_evidence" in denied.flags
     assert "response_transport_unverified" not in denied.flags
@@ -82,6 +86,34 @@ def test_handle_proven_transport_pairs_ids_and_flags_trust():
     other_denied = cdp.responses.parse({"id": 9, "error": {"code": -1, "message": "denied"}})
     other_records = [EvidenceRecord(7, "node.exe", 1, other),
                      EvidenceRecord(7, "node.exe", 2, other_denied)]
-    assert pair_responses(other_records, trusted_pids={4412}) == 0
+    assert pair_responses(other_records, trusted_pairs=[(4412, 6104)]) == 0
     assert other.outcome is None
     assert "response_transport_unverified" in other_denied.flags
+
+
+def test_pair_trust_requires_both_ends_and_a_two_sided_match():
+    from glasshouse.parsers.rules import EvidenceRecord
+    command = Action("cdp", "command", "Storage.getCookies", Kind.READ_COOKIES, message_id=3)
+    denied = cdp.responses.parse({"id": 3, "error": {"code": -1, "message": "no"}})
+    only_controller = [EvidenceRecord(4412, "python.exe", 1, command),
+                       EvidenceRecord(4412, "python.exe", 2, denied)]
+    # The browser end of the pair has no records here, so the claim is not
+    # proven: pairing stays off.
+    assert pair_responses(only_controller, trusted_pairs=[(4412, 6104)]) == 0
+    assert command.outcome is None
+    assert "response_transport_unverified" in denied.flags
+
+    class Match:
+        kind = "debug_pipe"
+        confidence = 0.7
+        flags = ("handle_debug_pipe",)
+        refs = [type("R", (), {"pid": 4412})()]
+    from volatility3.plugins.glasshouse import controlplane
+    assert controlplane._trusted_transport_pairs([Match()]) == set()
+
+    class TwoSided:
+        kind = "shared_file_object"
+        confidence = 0.8
+        flags = ("shared_debug_transport_handle",)
+        refs = [type("R", (), {"pid": 6104})(), type("R", (), {"pid": 4412})()]
+    assert controlplane._trusted_transport_pairs([TwoSided()]) == {(4412, 6104)}

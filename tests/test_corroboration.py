@@ -41,3 +41,16 @@ def test_same_layer_records_do_not_corroborate_each_other():
     attach_corroboration([first, second])
     assert first["corroboration"] == [] and second["corroboration"] == []
     assert first["confidence"] == second["confidence"] == 0.8
+
+
+def test_many_layers_do_not_turn_a_weak_row_into_certainty():
+    rows = [_row()] + [
+        _row(framework="kernel", role="transport", flags=["shared_debug_transport_handle"]),
+        _row(framework="network", role="network", source="netscan"),
+        _row(framework="glasshouse", role="observation", source="vad-control-area"),
+        _row(framework="canary", role="canary", flags=["canary_match"]),
+    ]
+    rows[0]["confidence"] = 0.5
+    attach_corroboration(rows)
+    assert len(rows[0]["corroboration"]) == 4
+    assert rows[0]["confidence"] == 0.8   # capped at +0.3, not +0.6

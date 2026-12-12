@@ -80,10 +80,11 @@ Red teams are building adversary-emulation tiers around `browser-use`-style agen
 
 ## Quickstart
 
-This is the only supported way to run the plugin. `pip install .` installs the
-parsers as a top-level `glasshouse` library (useful for embedding or testing),
-but Volatility discovers plugins only under its own `volatility3.plugins`
-namespace, so an installed copy is **not** a working `vol` plugin.
+`vol -p ./plugins` is the one supported way to run the plugin: Volatility
+discovers plugins only under its own `volatility3.plugins` namespace, so a
+`pip install .` copy (which exposes the parsers as a top-level `glasshouse`
+library for embedding and testing) is not a working `vol` plugin. Both layouts
+import, and a test covers each.
 
 ```bash
 python -m pip install volatility3
@@ -96,7 +97,10 @@ correlation, pool-scanned processes and memory scanning are not attempted, so
 selection is provisional. Add `--cve-context` to a normal scan for the limited
 offline advisory context described in [CVE research](docs/CVE_RESEARCH.md).
 
-If the package lives under `volatility3/plugins/windows/`, the name is `windows.glasshouse.ControlPlane`. `--help` lists every option; the ones that matter are `--jsonl`, `--scope`, `--no-redact` (isolated labs only), and `--skip-net`.
+(If you copy the package under `volatility3/plugins/windows/` instead, the
+plugin name becomes `windows.glasshouse.ControlPlane`; that is a footnote, not
+a second install path.) `--help` lists every option; the ones that matter are
+`--jsonl`, `--scope`, `--no-redact` (isolated labs only), and `--skip-net`.
 
 On Windows, if `vol` is not on `PATH`, call the installed entry point from Python's scripts directory:
 
