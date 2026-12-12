@@ -137,20 +137,20 @@ def test_json_anchor_with_wrong_shape_is_rejected():
     assert scanner.stats["rejected_candidates"]["cdp"] >= 1
 
 
-def test_message_split_across_overlap_window_is_recovered_once():
+def test_chunk_boundary_messages_are_recovered_once():
+    # A message split across the overlap window ...
     message = b'{"id":88,"method":"Page.navigate","params":{"url":"https://overlap.test"}}'
     blob = b"X" * 100 + message + b"Y" * 80
     hits = list(MemoryScanner(lambda o, n: blob[o:o+n], [Region(0, len(blob))],
                               chunk_size=128, overlap=64).scan())
     assert len(hits) == 1
     assert hits[0].offset == 100 and hits[0].action.message_id == 88
-
-
-def test_scanner_finds_record_crossing_chunk_boundary_once():
+    # ... and one record straddling a chunk boundary are each seen exactly once.
     first = b"A" * 60 + b'{"id":7,"method":"Page.navigate","params":{"url":"https://crossing.test"}}'
     second = b"B" * 70 + b'{"id":8,"method":"Page.reload","params":{}}'
     blob = first + b"X" * 15 + second
-    hits = list(MemoryScanner(lambda off, size: blob[off:off+size], [Region(0, len(blob))], chunk_size=128, overlap=96).scan())
+    hits = list(MemoryScanner(lambda off, size: blob[off:off+size], [Region(0, len(blob))],
+                              chunk_size=128, overlap=96).scan())
     assert len(hits) == 2
     assert {hit.action.message_id for hit in hits} == {7, 8}
 
@@ -326,8 +326,8 @@ def test_scanner_counts_unreadable_bytes_by_reason():
         "paged-out": 4096, "demand-zero": 4096, "unmapped": 4096}
 
 
-def test_coverage_summary_aggregates_across_processes():
-    from glasshouse.parsers.scan import coverage_summary
+def test_coverage_summary_and_record_share_the_same_totals():
+    from glasshouse.parsers.scan import coverage_record, coverage_summary
     totals = coverage_summary([
         {"bytes_scanned": 100, "bytes_unreadable_by_reason": {"paged-out": 30, "unmapped": 10}},
         {"bytes_scanned": 50, "bytes_unreadable_by_reason": {"paged-out": 20}},
@@ -335,10 +335,6 @@ def test_coverage_summary_aggregates_across_processes():
     ])
     assert totals == {"scanned": 150, "unreadable": 60,
                       "by_reason": {"paged-out": 50, "unmapped": 10}}
-
-
-def test_coverage_record_uses_reviewer_format():
-    from glasshouse.parsers.scan import coverage_record
     mib = 1024 * 1024
     stats = [{"bytes_scanned": 300 * mib, "bytes_unmapped": 8 * mib, "bytes_read_errors": 0,
               "bytes_unreadable_by_reason": {"paged-out": 61 * mib, "transition": 19 * mib, "unmapped": 8 * mib}},

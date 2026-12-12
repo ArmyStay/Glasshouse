@@ -39,13 +39,19 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
   Automatic response pairing is disabled because connection identity cannot
   currently be established from unframed heap residue.
 - MCP navigation-target matches without timestamps are possible leads, not proof
-  that a tool call caused an action. Different processes are not joined.
+  that a tool call caused an action. Different processes are not joined, and two
+  equally close candidates are flagged `agent_correlation_ambiguous` instead of
+  being attached to a guess. Records from renderer processes are never treated
+  as agent intent.
 - Browser renderer hits may be page-controlled text; they are demoted and excluded
   from sequence rules, not proven to be genuine traffic. JSON framing alone does
   not establish provenance. Redaction is best-effort and is not a guarantee.
-- UTF-16 searches use local literal-key anchors; escaped keys and fragmented
-  strings may be missed. Scans stop after 1,024 candidate anchors per region
-  and report truncation; a negative result is not proof of absence.
+- Searches use local literal-key anchors plus escape-tolerant forms for CDP,
+  Playwright and MCP; fragmented strings and other encodings are still missed.
+  Each parser gets its own 1,024-anchor parse budget per region, so page text
+  cannot starve the other parsers, but a parser's own spray can. Dropped anchor
+  counts, unparsed bytes and resume offsets are reported in warnings, `--stats`
+  and the JSONL coverage record; a negative result is not proof of absence.
 - VAD mapping gaps are labelled unknown: they can include reserved space,
   paged-out memory and other states. They are not a committed-byte denominator.
 - BiDi command/event/response shapes have synthetic coverage, not real-image

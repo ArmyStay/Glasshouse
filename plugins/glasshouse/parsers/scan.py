@@ -140,6 +140,13 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
         totals["scanned"] += int(stats.get("bytes_scanned", 0))
         if stats.get("truncated_regions"):
             totals["truncated_regions"] = totals.get("truncated_regions", 0) + int(stats["truncated_regions"])
+        if stats.get("anchor_budget_exhausted"):
+            totals["anchor_budget_exhausted"] = True
+        if stats.get("bytes_unscanned_after_anchor_budget"):
+            totals["bytes_unscanned_after_anchor_budget"] = (
+                totals.get("bytes_unscanned_after_anchor_budget", 0)
+                + int(stats["bytes_unscanned_after_anchor_budget"])
+            )
         for reason, count in (stats.get("bytes_unreadable_by_reason") or {}).items():
             totals["by_reason"][reason] = totals["by_reason"].get(reason, 0) + int(count)
     totals["unreadable"] = sum(count for reason, count in totals["by_reason"].items()
@@ -167,8 +174,12 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
         "detail": (f"scanned {totals['scanned'] / mib:.0f} MiB; "
                    f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"
                    + (f"; {gap / mib:.0f} MiB unclassified mapping gaps (may include reserved space)" if gap else "")
-                   + (f"; scan truncated in {totals['truncated_regions']} region(s)" if totals.get("truncated_regions") else "")),
+                   + (f"; scan truncated in {totals['truncated_regions']} region(s)" if totals.get("truncated_regions") else "")
+                   + (f"; {totals['bytes_unscanned_after_anchor_budget'] / mib:.0f} MiB unparsed after the per-parser anchor budget"
+                      if totals.get("bytes_unscanned_after_anchor_budget") else "")),
         "scanned_bytes": totals["scanned"],
+        "anchor_budget_exhausted": bool(totals.get("anchor_budget_exhausted", False)),
+        "bytes_unscanned_after_anchor_budget": totals.get("bytes_unscanned_after_anchor_budget", 0),
         "unreadable_bytes": totals["unreadable"],
         "by_reason": dict(totals["by_reason"]),
         "truncated_regions": totals.get("truncated_regions", 0),
@@ -190,17 +201,23 @@ class MemoryScanner:
         include_shared: bool = False,
         redact: bool = True,
         all_calls: bool = False,
+        anchor_budget: int = 1024,
     ):
         if chunk_size < 1 or overlap < 0 or overlap >= chunk_size:
             raise ValueError("require chunk_size > overlap >= 0")
         if max_scan < 0:
             raise ValueError("max_scan must be non-negative")
+        if anchor_budget < 1:
+            raise ValueError("anchor_budget must be positive")
         self.read, self.regions = read, list(regions)
         self.parsers = list(parsers or (cdp, playwright, pw_lifecycle, bidi, cdp.responses, mcp))
         self.chunk_size, self.overlap = chunk_size, overlap
         # Kept as a diagnostic threshold for compatibility; it never suppresses scanning.
         self.max_region, self.max_scan = max_region, max_scan
         self.include_shared, self.redact, self.all_calls = include_shared, redact, all_calls
+        # Per parser and per region: a spray of one parser's anchors (page
+        # text full of "apiName") cannot starve the other parsers.
+        self.anchor_budget = anchor_budget
         self.stats = {}
 
     def scan(self) -> Iterator[Hit]:
@@ -221,10 +238,14 @@ class MemoryScanner:
             "finder_errors_by_parser": {name: 0 for name in parser_names.values()},
             "parser_errors": 0,
             "candidate_anchors": {name: 0 for name in parser_names.values()},
+            "anchors_dropped_by_parser": {name: 0 for name in parser_names.values()},
             "rejected_candidates": {name: 0 for name in parser_names.values()},
             "hits_by_parser": {name: 0 for name in parser_names.values()},
             "hits": 0,
             "anchor_limit_reached": False,
+            "anchor_budget_exhausted": False,
+            "bytes_unscanned_after_anchor_budget": 0,
+            "resume_offsets": [],
             "truncated_regions": 0,
         }
         for region in self.regions:
@@ -241,7 +262,8 @@ class MemoryScanner:
             budget = min(region.size, self.max_scan)
             self.stats["bytes_skipped_over_budget"] += region.size - budget
             seen = set()
-            remaining_anchors = 1024
+            region_truncated = False
+            remaining_anchors = {name: self.anchor_budget for name in parser_names.values()}
             step = self.chunk_size - self.overlap
             rel = 0
             covered_until = 0
@@ -305,20 +327,22 @@ class MemoryScanner:
                     playwright_ranges = []
                     parsers = sorted(self.parsers, key=lambda parser: 0 if parser is playwright else 1)
                     for parser in parsers:
-                        if remaining_anchors <= 0:
-                            break
                         parser_name = parser_names[parser]
+                        if remaining_anchors[parser_name] <= 0:
+                            continue
                         matches = {}
-                        for match in islice(parser.ANCHOR.finditer(data), remaining_anchors + 1):
+                        attempted_here = 0
+                        for match in islice(parser.ANCHOR.finditer(data), remaining_anchors[parser_name] + 1):
                             matches[(match.start(), match.end())] = match
                         evaded = getattr(parser, "ANCHOR_EVADED", None)
                         if evaded is not None:
-                            for match in islice(anchors.evaded_matches(evaded, data), remaining_anchors + 1):
+                            for match in islice(anchors.evaded_matches(evaded, data), remaining_anchors[parser_name] + 1):
                                 matches.setdefault((match.start(), match.end()), match)
                         for match in sorted(matches.values(), key=lambda item: item.start()):
-                            if remaining_anchors <= 0:
+                            if remaining_anchors[parser_name] <= 0:
                                 break
-                            remaining_anchors -= 1
+                            remaining_anchors[parser_name] -= 1
+                            attempted_here += 1
                             self.stats["candidate_anchors"][parser_name] += 1
                             try:
                                 found = finder.find(match.start(), levels=parser.LEVELS)
@@ -365,8 +389,22 @@ class MemoryScanner:
                             self.stats["hits"] += 1
                             self.stats["hits_by_parser"][parser_name] += 1
                             yield Hit(absolute_start, action, region)
-                if remaining_anchors <= 0:
-                    self.stats["anchor_limit_reached"] = True
-                    self.stats["truncated_regions"] += 1
+                        if remaining_anchors[parser_name] <= 0:
+                            # Count the anchors the budget refused in this
+                            # workspace (a lower bound: earlier workspaces are
+                            # not re-counted) so a cut-off is never silent.
+                            total = sum(1 for _ in islice(parser.ANCHOR.finditer(data), 20001))
+                            self.stats["anchors_dropped_by_parser"][parser_name] += max(0, total - attempted_here)
+                            self.stats["anchor_budget_exhausted"] = True
+                            self.stats["anchor_limit_reached"] = True
+                            if not region_truncated:
+                                self.stats["truncated_regions"] += 1
+                                region_truncated = True
+                if not any(remaining_anchors.values()):
+                    # Every parser has spent its parse budget for this region.
+                    # Stop reading it, but record where scanning stopped and
+                    # how much was left unparsed so the gap can be targeted.
+                    self.stats["bytes_unscanned_after_anchor_budget"] += max(0, budget - covered_until)
+                    self.stats["resume_offsets"].append(region.start + covered_until)
                     break
                 rel += step

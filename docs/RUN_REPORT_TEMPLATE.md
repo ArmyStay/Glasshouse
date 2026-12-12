@@ -41,12 +41,15 @@ Which criterion?
 
 ## 3. Per-parser recovery (from `--stats` lines in `glasshouse.log`)
 
-| Parser | candidate_anchors | rejected | hits | finder/parser errors |
-|---|---:|---:|---:|---:|
-| cdp | | | | |
-| playwright | | | | |
-| yara triage (hits / errors) | | | | |
+| Parser | candidate_anchors | anchors_dropped | rejected | hits | finder/parser errors |
+|---|---:|---:|---:|---:|---:|
+| cdp | | | | | |
+| playwright | | | | | |
+| mcp | | | | | |
+| yara triage (hits / errors) | | | | | |
 | transports (row_errors) | | | | |
+
+Anchor budget: exhausted? ____  unparsed bytes: ____  resume offsets: ____
 
 Records in `glasshouse.jsonl`: ____ (by source: ____ )
 

@@ -14,10 +14,18 @@ from typing import Any, Iterable, List, Optional, Tuple
 
 from .model import Action, Kind, Risk
 from .redact import redact_text, redact_typed, redact_url, sanitize_text, redact_script, redact_key
-from . import cdp
+from . import anchors, cdp
 
 NAME = "mcp"
 ANCHOR = re.compile(rb'"method"\s*:\s*"tools/call"')
+#: Escape-tolerant form: ``"\\u006dethod":"tools/call"`` and a tool call
+#: smuggled as an escaped JSON string.  Without it a client could hide every
+#: MCP record from the scanner by unicode-escaping one key.
+ANCHOR_EVADED = re.compile(
+    (
+        anchors.json_string("method") + r"\s*:\s*" + anchors.json_string("tools/call")
+    ).encode("ascii")
+)
 LEVELS = 0
 
 #: Tool name (Playwright MCP / Chrome DevTools MCP style) -> kind and risk.
@@ -102,7 +110,8 @@ def parse(obj: Any, redact: bool = True, **_ignored) -> Optional[Action]:
     return action
 
 
-def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> List[Tuple[Any, Any]]:
+def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000,
+                           ambiguity_ms: int = 100) -> List[Tuple[Any, Any]]:
     """Link MCP tool calls to the protocol actions that executed them.
 
     An MCP ``browser_click`` and the ``Locator.click`` / ``Input.dispatchMouseEvent``
@@ -111,6 +120,11 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
     call's element description is copied into the protocol action's detail,
     answering "which click was the agent's".  Only timestamped, same-kind,
     nearest pairs within ``window_ms`` are linked; this is a heuristic lead.
+
+    A page can drive the same protocol, so records flagged as rendering
+    untrusted page content are never correlated, and two equally close
+    candidates mean the ordering is unknown: the call is marked
+    ``agent_correlation_ambiguous`` instead of being attached to a guess.
     """
     records = list(records)
     tool_calls = [r for r in records if r.action.framework == "mcp" and r.action.timestamp_ms is not None]
@@ -118,6 +132,7 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
                 if r.action.framework in ("playwright", "cdp")
                 and r.action.timestamp_ms is not None
                 and r.action.direction != "response"
+                and "renderer_content_may_be_untrusted" not in r.action.flags
                 and r.action.kind in (Kind.NAVIGATE, Kind.CLICK, Kind.TYPE, Kind.EVALUATE, Kind.SCREENSHOT)]
     pairs = []
     used = set()
@@ -130,7 +145,14 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
         ]
         if not candidates:
             continue
-        match = min(candidates, key=lambda item: abs(item.action.timestamp_ms - call.action.timestamp_ms))
+        candidates.sort(key=lambda item: abs(item.action.timestamp_ms - call.action.timestamp_ms))
+        if len(candidates) > 1:
+            best = abs(candidates[0].action.timestamp_ms - call.action.timestamp_ms)
+            second = abs(candidates[1].action.timestamp_ms - call.action.timestamp_ms)
+            if second - best <= ambiguity_ms:
+                call.action.add_flag("agent_correlation_ambiguous")
+                continue
+        match = candidates[0]
         used.add(id(match))
         call.action.add_flag("agent_correlated")
         match.action.add_flag("agent_correlated")
@@ -147,6 +169,7 @@ def correlate_agent_intent(records: Iterable[Any], window_ms: int = 5000) -> Lis
             continue
         candidates = [r for r in records if r.pid == call.pid and r.action.framework in ("playwright", "cdp")
                       and r.action.direction != "response" and r.action.kind == Kind.NAVIGATE
+                      and "renderer_content_may_be_untrusted" not in r.action.flags
                       and r.action.target == a.target and id(r) not in used]
         if len(candidates) == 1:
             match = candidates[0]

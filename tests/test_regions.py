@@ -125,7 +125,7 @@ def test_image_from_command_recovers_argv0_and_basenames():
     assert image_from_command("") == ""
 
 
-def test_commit_charge_is_separate_from_unknown_mapping_gap(monkeypatch):
+def test_commit_charge_and_missing_charge_are_reported_separately(monkeypatch):
     from volatility3.plugins.glasshouse.parsers.scan import coverage_record
     vad = FakeVad(0x1000, 0x10000)
     vad.get_commit_charge = lambda: 2
@@ -137,9 +137,7 @@ def test_commit_charge_is_separate_from_unknown_mapping_gap(monkeypatch):
     assert cov['unreadable_bytes'] == 0
     assert cov['by_reason']['mapping_gap_unknown'] == 0x10000
     assert 'unclassified mapping gaps' in cov['detail']
-
-
-def test_missing_commit_charge_is_not_reported_as_zero(monkeypatch):
+    # A VAD without a usable commit charge is counted, never assumed zero.
     plugin, proc, _layer = _fake_plugin(monkeypatch, [], [FakeVad(0x1000, 0x10000)])
     _, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
     assert stats['vad_commit_unknown_vads'] == 1
@@ -156,3 +154,19 @@ def test_pid_generation_collision_and_parent_lifetimes_are_conservative():
     assert not controlplane._valid_parent_lifetime(300, 200, None)
     assert not controlplane._valid_parent_lifetime(100, 200, 150)
     assert not controlplane._valid_parent_lifetime(None, 200, None)
+
+
+def test_anchor_spray_in_process_memory_still_recovers_cdp(monkeypatch, caplog):
+    # Real _scan_process path: a page-shaped spray must not stop the region
+    # before the genuine record, and the cut-off must be logged.
+    spray = b' '.join(b'"apiName":"page_' + str(i).encode() + b'"' for i in range(1030))
+    message = b'{"id":1,"method":"Page.navigate","params":{"url":"https://example.com"}}'
+    data = spray + b' ' + message
+    plugin, proc, _layer = _fake_plugin(
+        monkeypatch, [(0x1000, len(data))], [FakeVad(0x1000, len(data))], data=data)
+    with caplog.at_level("WARNING"):
+        hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
+    assert [hit.action.method for hit in hits] == ['Page.navigate']
+    assert stats['anchors_dropped_by_parser']['playwright'] > 0
+    assert stats['truncated_regions'] == 1
+    assert any('anchor budget' in record.message for record in caplog.records)

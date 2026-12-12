@@ -26,6 +26,9 @@ known limitation, not a regression:
   sessions use a handle, not a TCP socket. `netscan` correlation reports
   nothing for them by design; the handle walk (`source: handles`) is the
   only witness. Absence of netscan rows is not evidence of absence.
+- **Renderer hits are excluded from agent-intent correlation:** a renderer can
+  contain page-controlled copies of protocol shapes, so its rows are never
+  matched to an MCP tool call.
 - **Renderer processes produce effects-only rows:** browser *renderers* hold
   the page content, not the control messages; rows carved from them describe
   effects (URLs, DOM text) with weaker attribution than controller rows.

@@ -1063,6 +1063,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                 redact=not self.config.get("no-redact", False), all_calls=self.config.get("all-calls", False))
         hits = list(scanner.scan())
         stats = scanner.stats
+        self._scanner_anchor_budget = scanner.anchor_budget
         stats["bytes_unmapped"] = unmapped_bytes
         stats["vad_commit_charge_bytes"] = commit_charge_bytes
         stats["vad_commit_unknown_vads"] = commit_unknown_vads
@@ -1124,6 +1125,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             vollog.warning(
                 "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
                 pid, process_name, unmapped_bytes,
+            )
+        if stats.get("anchor_limit_reached"):
+            vollog.warning(
+                "Glasshouse PID %d (%s) anchor budget: per_parser_budget=%d truncated_regions=%d dropped_anchors=%s unparsed_bytes=%d resume_offsets=%s (a negative result is not proof of absence)",
+                pid, process_name, getattr(self, "_scanner_anchor_budget", 1024), stats["truncated_regions"],
+                {name: count for name, count in stats.get("anchors_dropped_by_parser", {}).items() if count},
+                stats["bytes_unscanned_after_anchor_budget"],
+                [hex(offset) for offset in stats["resume_offsets"][:4]],
             )
         if any(stats[key] for key in ("regions_over_max_region", "regions_skipped_invalid", "bytes_skipped_shared", "bytes_skipped_over_budget", "bytes_read_errors", "bytes_empty_reads", "finder_errors", "parser_errors")):
             vollog.warning(
@@ -1283,7 +1292,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     create_ms_by_pid[pid] = _proc.get_create_time().timestamp() * 1000.0
                 except Exception:
                     pass
-            stats_totals = {key: {"cdp": 0, "playwright": 0} for key in ("candidate_anchors", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
+            stats_totals = {key: {"cdp": 0, "playwright": 0, "mcp": 0, "bidi": 0, "pw_lifecycle": 0, "responses": 0}
+                            for key in ("candidate_anchors", "anchors_dropped_by_parser", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
             parser_exceptions = 0
             triage_hits_total = 0
             triage_errors_total = 0
@@ -1367,10 +1377,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         vollog.warning("Glasshouse skipped a record with unexpected Action shape (%s); remaining rows unaffected",
                                        type(exc).__name__)
             if self.config.get("stats", False):
-                for parser_name in ("cdp", "playwright"):
+                for parser_name in sorted(stats_totals["candidate_anchors"]):
                     vollog.info(
-                        "Glasshouse stats %s: candidate_anchors=%d finder_failures=%d parser_rejections=%d hits=%d parser_exceptions=%d",
+                        "Glasshouse stats %s: candidate_anchors=%d anchors_dropped=%d finder_failures=%d parser_rejections=%d hits=%d parser_exceptions=%d",
                         parser_name, stats_totals["candidate_anchors"].get(parser_name, 0),
+                        stats_totals["anchors_dropped_by_parser"].get(parser_name, 0),
                         stats_totals["finder_errors_by_parser"].get(parser_name, 0),
                         stats_totals["rejected_candidates"].get(parser_name, 0),
                         stats_totals["hits_by_parser"].get(parser_name, 0), parser_exceptions,
@@ -1457,6 +1468,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                  "vad_commit_charge_bytes": cov["vad_commit_charge_bytes"],
                                  "vad_commit_unknown_vads": cov["vad_commit_unknown_vads"],
                                  "truncated_regions": cov["truncated_regions"],
+                                 "anchor_budget_exhausted": cov["anchor_budget_exhausted"],
+                                 "bytes_unscanned_after_anchor_budget": cov["bytes_unscanned_after_anchor_budget"],
                                  "cve_snapshot_date": cve_summary["snapshot_date"] if cve_summary else None,
                                  "cve_snapshot_sha256": cve_summary["snapshot_sha256"] if cve_summary else None}})
 
