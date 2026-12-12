@@ -5,6 +5,7 @@ import logging
 import time
 from datetime import datetime, timezone
 import re
+from collections import Counter
 
 vollog = logging.getLogger(__name__)
 
@@ -26,6 +27,25 @@ from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, RU
 from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
 from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
 from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
+
+
+def _read_process_pe_version(context, config_path, proc, process_name):
+    """Best-effort version from the process image PE resource, never heap text."""
+    try:
+        from volatility3.framework.symbols import intermed
+        from volatility3.framework.symbols.windows.extensions import pe
+        from volatility3.plugins.windows import verinfo
+        table = intermed.IntermediateSymbolTable.create(context, config_path, "windows", "pe", class_types=pe.class_types)
+        layer = proc.add_process_layer()
+        if not layer:
+            return None
+        for module in proc.load_order_modules():
+            name = module.BaseDllName.get_string().lower()
+            if name == process_name.lower():
+                return tuple(int(n) for n in verinfo.VerInfo.get_version_information(context, table, layer, int(module.DllBase)))
+    except Exception as exc:
+        vollog.warning("Glasshouse process PE version unavailable (%s)", type(exc).__name__)
+    return None
 
 
 def _unique_process_generations(rows):
@@ -104,14 +124,17 @@ def timesketch_fields(record, fallback_when=None, fallback_desc="process create 
                 return None
         return value if isinstance(value, (int, float)) else None
 
-    for value, desc in ((_epoch_ms(record.get("time")),
-                         "wall-clock time recovered from the protocol record"),
-                        (_epoch_ms(fallback_when), fallback_desc)):
+    fields["time_source"] = None
+    fallback_source = "image_capture" if fallback_desc.startswith("image capture") else "process_create"
+    for value, desc, source in ((_epoch_ms(record.get("time")),
+                         "wall-clock time recovered from the protocol record", "record"),
+                        (_epoch_ms(fallback_when), fallback_desc, fallback_source)):
         if value is None:
             continue
         try:
             fields["datetime"] = datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat()
             fields["timestamp_desc"] = desc
+            fields["time_source"] = source
             break
         except (TypeError, ValueError, OverflowError, OSError, ArithmeticError):
             continue
@@ -185,15 +208,10 @@ def _token_context(proc) -> dict:
 
 def script_mapping_detail(path, start, token=None, created=None,
                           parent_pid=None, parent_name=None,
-                          parent_delta_s=None) -> str:
-    """One line: the driver script recovered from the section object.
-
-    ``driver script: C:\\...\\driver.js (mapped from disk, VAD 0x7ff6a0000)``
-    plus the launch chain in kernel timestamps and the token context — the
-    path comes from VAD -> _CONTROL_AREA -> _FILE_OBJECT -> FileName, not
-    from a heap string.
-    """
-    detail = f"driver script: {path} (mapped from disk, VAD 0x{start:x})"
+                          parent_delta_s=None, role=None) -> str:
+    """Describe a mapped script; call it a driver only for controller roles."""
+    label = "driver script" if role == "controller" else "mapped script file"
+    detail = f"{label}: {path} (mapped from disk, VAD 0x{start:x})"
     chain = []
     if created:
         chain.append(f"process created {created}")
@@ -281,6 +299,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.VersionRequirement(name="pslist", component=pslist.PsList, version=(3, 0, 0)),
             requirements.ListRequirement(name="pid", description="Limit to these process IDs", element_type=int, optional=True),
             requirements.ChoiceRequirement(name="scope", description="Processes to scan", choices=["auto", "browsers", "controllers", "all"], default="auto", optional=True),
+            requirements.BooleanRequirement(name="cve-context", description="Add limited offline advisory context using process image PE versions", default=False, optional=True),
+            requirements.BooleanRequirement(name="list-processes", description="List classified processes without scanning memory or handles", default=False, optional=True),
             requirements.BooleanRequirement(name="include-shared", description="Include image-backed/shared memory", default=False, optional=True),
             requirements.BooleanRequirement(name="dead-processes", description="Include terminated-but-unreclaimed processes found by pool scan (psscan)", default=True, optional=True),
             requirements.BooleanRequirement(name="no-redact", description="DANGEROUS: disable secret redaction (isolated lab use only; requires --confirm-no-redact)", default=False, optional=True),
@@ -304,6 +324,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         kernel_name = self.config["kernel"]
         pid_filter = pslist.PsList.create_pid_filter(self.config.get("pid", None))
         scope = self.config.get("scope", "auto")
+        self._candidate_diagnostics = []
+        self._candidate_total = 0
+        self._cmdline_unavailable = 0
         try:
             processes = list(pslist.PsList.list_processes(
                 context=self.context, kernel_module_name=kernel_name, filter_func=lambda _proc: False
@@ -317,13 +340,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         rows = []
         seen_offsets = set()
         psscan_only_pids = set()
+        self._proc_origins = {}
         for proc in processes:
             rows.append((proc, True))
             try:
                 seen_offsets.add(int(proc.vol.offset))
             except Exception:
                 pass
-        if self.config.get("dead-processes", True):
+        if self.config.get("dead-processes", True) and not self.config.get("list-processes", False):
             try:
                 for proc in psscan.PsScan.scan_processes(self.context, kernel_name):
                     try:
@@ -341,7 +365,42 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         # generations. Retain the live process, but suppress colliding pool
         # remnants; when only ghosts collide, suppress all rather than join
         # unrelated process, handle and socket evidence.
+        self._candidate_total = len(rows)
+        if self.config.get("list-processes", False):
+            self._proc_meta = {}
+            self._transport_matches, self._transport_names = [], {}
+            for proc, alive in rows:
+                try:
+                    pid = int(proc.UniqueProcessId)
+                    name = utility.array_to_string(proc.ImageFileName).lower()
+                except Exception:
+                    continue
+                classification = classify_process(name, "", scope)
+                evidence = list(classification.evidence) + ["cmdline_not_attempted_listing_only", "active_process_list_only"]
+                if not alive:
+                    evidence.append("not_in_active_process_list")
+                filtered = bool(pid_filter(proc))
+                if filtered:
+                    evidence.append("pid_filter_excluded")
+                selected = classification.selected and not filtered
+                self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
+                                                    "evidence": evidence, "selected": selected})
+                if selected:
+                    yield proc, pid, name, "", classification.role, evidence
+            return
+        original_rows = rows
         rows = _unique_process_generations(rows)
+        retained = {id(proc) for proc, _alive in rows}
+        for proc, _alive in original_rows:
+            if id(proc) in retained:
+                continue
+            try:
+                excluded_pid = int(proc.UniqueProcessId)
+                excluded_name = utility.array_to_string(proc.ImageFileName).lower()
+            except Exception:
+                excluded_pid, excluded_name = -1, "unknown.exe"
+            self._candidate_diagnostics.append({"pid": excluded_pid, "name": excluded_name, "role": "unknown",
+                                                "evidence": ["pid_collision_excluded"], "selected": False})
         process_rows = []
         by_pid = {}
         children = {}
@@ -357,11 +416,24 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             except Exception as exc:
                 name = "unknown.exe"
                 vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
+            command = ""
+            last_error = None
             try:
-                command = cmdline.CmdLine.get_cmdline(self.context, kernel_name, proc) or ""
-            except Exception as exc:
-                command = ""
-                vollog.warning("Glasshouse PID %d command-line lookup failed (%s)", pid, type(exc).__name__)
+                symbol_name = self.context.modules[kernel_name].symbol_table_name
+            except Exception:
+                symbol_name = None
+            tables = () if self.config.get("list-processes", False) else dict.fromkeys(x for x in (symbol_name, kernel_name) if x)
+            for table_name in tables:
+                try:
+                    command = cmdline.CmdLine.get_cmdline(self.context, table_name, proc) or ""
+                    if command:
+                        break
+                except Exception as exc:
+                    last_error = exc
+            if not command and not self.config.get("list-processes", False):
+                self._cmdline_unavailable += 1
+                vollog.warning("Glasshouse PID %d command line unavailable (%s)", pid,
+                               type(last_error).__name__ if last_error else "empty")
             try:
                 parent_pid = int(proc.InheritedFromUniqueProcessId)
             except Exception:
@@ -371,6 +443,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             except Exception:
                 created_ms = None
             self._proc_meta.setdefault(pid, (name, parent_pid, created_ms))
+            self._proc_origins[pid] = "pslist" if alive else "psscan"
             if not alive:
                 psscan_only_pids.add(pid)
             row = (proc, pid, name, command, parent_pid)
@@ -400,23 +473,32 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         process_rows = safe_process_rows
         by_pid = {row[1]: row for row in process_rows}
 
-        handle_matches, kernel_signals = self._resolve_transports(
-            self._transport_walk_rows(process_rows, by_pid, children, scope))
+        if self.config.get("list-processes", False):
+            handle_matches, kernel_signals = [], {}
+        else:
+            handle_matches, kernel_signals = self._resolve_transports(
+                self._transport_walk_rows(process_rows, by_pid, children, scope))
         self._transport_matches = handle_matches
         self._transport_names = {pid: row[2] for pid, row in by_pid.items()}
         for proc, pid, name, command, parent_pid in process_rows:
-            if pid_filter(proc):
-                continue
+            filtered = bool(pid_filter(proc))
             parent = by_pid.get(parent_pid)
             parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
             child_signals = derive_child_signals(children.get(pid, []))
             classification = classify_process(name, command, scope, parent_name, parent_command,
                                               child_signals=child_signals,
                                               kernel_signals=kernel_signals.get(pid, []))
-            if classification.selected:
-                evidence = list(classification.evidence)
-                if pid in psscan_only_pids:
-                    evidence.append("not_in_active_process_list")
+            evidence = list(classification.evidence)
+            if self.config.get("list-processes", False):
+                evidence.append("cmdline_not_attempted_listing_only")
+            if pid in psscan_only_pids:
+                evidence.append("not_in_active_process_list")
+            if filtered:
+                evidence.append("pid_filter_excluded")
+            selected = classification.selected and not filtered
+            self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
+                                                "evidence": evidence, "selected": selected})
+            if selected:
                 yield proc, pid, name, command, classification.role, evidence
 
     def _network_actions(self, browser_pids, process_info):
@@ -855,8 +937,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         try:
             layer_name = proc.add_process_layer()
         except Exception as exc:
-            vollog.warning("Glasshouse PID %d scan skipped: add_process_layer failed (%s); unreadable_bytes=unknown",
-                           pid, type(exc).__name__)
+            try:
+                parent_name = proc.vol.layer_name
+                parent_type = type(self.context.layers[parent_name]).__name__
+            except Exception:
+                parent_name, parent_type = "unknown", "unknown"
+            origin = getattr(self, "_proc_origins", {}).get(pid, "unknown")
+            vollog.warning("Glasshouse PID %d scan skipped: add_process_layer failed (%s); source=%s parent_layer=%s parent_type=%s; unreadable_bytes=unknown",
+                           pid, type(exc).__name__, origin, parent_name, parent_type)
             return [], {}
         if layer_name is None:
             # add_process_layer returns None (not an exception) for invalid
@@ -1115,6 +1203,75 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             else:
                 self._yara = None
             candidates = list(self._candidates())
+            diagnostics = getattr(self, "_candidate_diagnostics", [])
+            if self.config.get("list-processes", False):
+                for item in diagnostics:
+                    all_records.append({"pid": item["pid"], "process": item["name"], "role": item["role"],
+                        "role_evidence": item["evidence"], "selected": item["selected"], "time": None,
+                        "framework": "glasshouse", "source": "candidate-selection", "action": "process",
+                        "method": "process.classification", "target": "", "detail": "selected=" + str(item["selected"]).lower(),
+                        "risk": "info", "flags": [], "count": 1, "offset": None, "confidence": 1.0})
+                if not candidates:
+                    scope = self.config.get("scope", "auto")
+                    total = getattr(self, "_candidate_total", len(diagnostics))
+                    tally = Counter(reason for item in diagnostics if not item["selected"] for reason in (item["evidence"] or ["no_evidence"]))
+                    vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=0 reasons=%s", scope, total, dict(tally))
+                    all_records.append({"pid": 0, "process": "(candidate selection)", "role": "coverage", "role_evidence": [],
+                        "time": None, "framework": "glasshouse", "source": "candidate-selection", "action": "no_candidates",
+                        "method": "candidate_selection.empty", "target": "", "detail": f"scope={scope}; total_processes={total}",
+                        "risk": "info", "flags": ["scan_incomplete"], "count": 1, "offset": None,
+                        "scope": scope, "total_processes": total, "cmdline_unavailable": 0, "rejected_reasons": dict(tally),
+                        "processes": sorted(diagnostics, key=lambda item: item["pid"], reverse=True)[:10]})
+                jsonl_path = self.config.get("jsonl")
+                if jsonl_path:
+                    with open(jsonl_path, "w", encoding="utf-8") as output:
+                        for row in all_records:
+                            created = (getattr(self, "_proc_meta", {}).get(row["pid"]) or (None, None, None))[2]
+                            row.update(timesketch_fields(row, fallback_when=created if created is not None else capture_ms,
+                                fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record" if created is not None else
+                                               "image capture time used as fallback; no wall-clock time recovered from the record")))
+                            output.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                for row in all_records:
+                    yield (0, (row["pid"], row["process"], row["role"], ",".join(row["role_evidence"]),
+                        renderers.NotApplicableValue(), row["framework"], row["action"], row["method"], "", row["detail"],
+                        row["risk"], "", 1, renderers.NotApplicableValue()))
+                return
+            if not candidates:
+                rejected = [item for item in diagnostics if not item["selected"]]
+                tally = Counter(reason for item in rejected for reason in (item["evidence"] or ["no_evidence"]))
+                scope = self.config.get("scope", "auto")
+                total = getattr(self, "_candidate_total", len(diagnostics))
+                missing = getattr(self, "_cmdline_unavailable", 0)
+                vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=%d reasons=%s", scope, total, missing, dict(tally))
+                all_records.append({"pid": 0, "process": "(candidate selection)", "role": "coverage", "role_evidence": [],
+                    "time": None, "framework": "glasshouse", "source": "candidate-selection", "action": "no_candidates",
+                    "method": "candidate_selection.empty", "target": "", "risk": "info", "flags": ["scan_incomplete"],
+                    "detail": f"scope={scope}; total_processes={total}; cmdline_unavailable={missing}; reasons={dict(tally)}",
+                    "scope": scope, "total_processes": total, "cmdline_unavailable": missing,
+                    "rejected_reasons": dict(tally), "processes": sorted(diagnostics, key=lambda item: item["pid"], reverse=True)[:10],
+                    "count": 1, "offset": None, "session": "", "message_id": None, "confidence": 1.0})
+            if self.config.get("stats", False):
+                vollog.info("Glasshouse candidate stats: total_processes=%d selected=%d cmdline_unavailable=%d",
+                    getattr(self, "_candidate_total", len(diagnostics)), len(candidates), getattr(self, "_cmdline_unavailable", 0))
+            cve_summary = None
+            if self.config.get("cve-context", False):
+                from volatility3.plugins.glasshouse.parsers.cve_context import context_for_inventory
+                inventory = []
+                for proc, pid, name, _command, role, _evidence in candidates:
+                    if name.lower() == "chrome.exe":
+                        version = _read_process_pe_version(self.context, self.config_path, proc, name)
+                        inventory.append({"component": "chrome", "pid": pid, "version": version,
+                                          "basis": "process_image_pe_version"})
+                    elif role == "browser":
+                        inventory.append({"component": name.lower(), "pid": pid, "version": None, "basis": "unsupported_browser"})
+                cve_summary = context_for_inventory(inventory, capture_ms)
+                detail = (f"Offline snapshot {cve_summary['snapshot_date']} sha256={cve_summary['snapshot_sha256']}; "
+                          f"{len(cve_summary['comparisons'])} release comparisons; "
+                          f"{len(cve_summary['unknown_components'])} unknown components; not a clean verdict")
+                all_records.append({"pid": 0, "process": "(advisory context)", "role": "coverage", "role_evidence": [],
+                    "time": None, "framework": "glasshouse", "source": "cve-snapshot", "action": "advisory_context",
+                    "method": "cve.context", "target": "", "detail": detail, "risk": "info", "flags": ["context_only_not_exploitation"],
+                    "count": 1, "offset": None, "session": "", "message_id": None, "confidence": 1.0, "cve_context": cve_summary})
             browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
             # Per-process create times: the Timesketch datetime fallback for
@@ -1236,7 +1393,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                                 errors=transport_errors,
                                                 walk_partial=bool(getattr(self, "_handle_walk_budget_expired", False))):
                 all_records.append(record)
-            if not self.config.get("skip-net", False):
+            if candidates and not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,
                         "framework": action.framework, "action": action.kind.value, "method": action.method,
@@ -1271,7 +1428,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         redact_text(path, enabled=not no_redact), start,
                         token=token, created=created_iso, parent_pid=parent_pid,
                         parent_name=(parent_meta[0] if parent_meta else None),
-                        parent_delta_s=parent_delta_s)
+                        parent_delta_s=parent_delta_s, role=role)
                     all_records.append({
                         "pid": pid, "process": name, "role": role,
                         "role_evidence": ["section_object_filename"], "time": None,
@@ -1299,7 +1456,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                  "by_reason": cov["by_reason"],
                                  "vad_commit_charge_bytes": cov["vad_commit_charge_bytes"],
                                  "vad_commit_unknown_vads": cov["vad_commit_unknown_vads"],
-                                 "truncated_regions": cov["truncated_regions"]}})
+                                 "truncated_regions": cov["truncated_regions"],
+                                 "cve_snapshot_date": cve_summary["snapshot_date"] if cve_summary else None,
+                                 "cve_snapshot_sha256": cve_summary["snapshot_sha256"] if cve_summary else None}})
 
             rule_span = options["rule-span-mb"] * 1024 * 1024
             findings = []
@@ -1324,14 +1483,22 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "count": 1, "offset": min(offsets) if offsets else 0,
                     "session": "", "message_id": None, "source": "sequence-rules", "confidence": finding.confidence,
                     "evidence_offsets": offsets, "corroboration": []})
+            for record in all_records:
+                created = create_ms_by_pid.get(record.get("pid"))
+                record.update(timesketch_fields(record, fallback_when=created if created is not None else capture_ms,
+                    fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record" if created is not None else
+                                   "image capture time used as fallback; no wall-clock time recovered from the record")))
             all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"] if r["offset"] is not None else -1))
             jsonl_path = self.config.get("jsonl")
             if jsonl_path:
                 try:
                     with open(jsonl_path, "w", encoding="utf-8") as output:
                         if canary is not None:
-                            output.write(json.dumps({"source": "canary-verification", "salt_hex": canary.salt_hex,
-                                                     "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}) + "\n")
+                            header = {"source": "canary-verification", "salt_hex": canary.salt_hex,
+                                      "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}
+                            header.update(timesketch_fields(header, fallback_when=capture_ms,
+                                fallback_desc="image capture time used as fallback; no wall-clock time recovered from the record"))
+                            output.write(json.dumps(header) + "\n")
                         for record in all_records:
                             payload = dict(record)
                             created = create_ms_by_pid.get(record.get("pid"))

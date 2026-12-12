@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The image and raw output are not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
+> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP SP3 Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The empty default-scope run was attributed to missing Internet Explorer classification and failed command-line lookup; the fix has not been rerun on that image. The image and raw output are not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
 
 ## The problem
 
@@ -65,6 +65,12 @@ python -m pip install volatility3
 vol -p ./plugins -f ./mem.elf glasshouse.controlplane.ControlPlane --jsonl out.jsonl
 ```
 
+To inspect selection without process-memory scanning, add `--list-processes`.
+This lists active processes using image names only; command lines, handle
+correlation, pool-scanned processes and memory scanning are not attempted, so
+selection is provisional. Add `--cve-context` to a normal scan for the limited
+offline advisory context described in [CVE research](docs/CVE_RESEARCH.md).
+
 If the package lives under `volatility3/plugins/windows/`, the name is `windows.glasshouse.ControlPlane`. `--help` lists every option; the ones that matter are `--jsonl`, `--scope`, `--no-redact` (isolated labs only), and `--skip-net`.
 
 On Windows, if `vol` is not on `PATH`, call the installed entry point from Python's scripts directory:
@@ -93,7 +99,7 @@ The tool finds possible evidence, not verdicts. A protocol-shaped record is not 
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only) · [Scope table](docs/SCOPE_TABLE.md) · [Depth plan](docs/DEPTH_PLAN.md) (post-run, gated)
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [CVE research](docs/CVE_RESEARCH.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only) · [Scope table](docs/SCOPE_TABLE.md) · [Depth plan](docs/DEPTH_PLAN.md) (post-run, gated)
 
 ## Safety
 

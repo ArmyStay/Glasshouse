@@ -93,3 +93,10 @@ def test_timesketch_fallback_is_also_defensive():
         fields = controlplane.timesketch_fields(record, fallback_when=weird)
         assert "datetime" not in fields
         assert "memory-offset only" in fields["timestamp_desc"]
+
+
+def test_time_source_is_explicit_and_unknown_is_null():
+    assert controlplane.timesketch_fields({'time': 1000})['time_source'] == 'record'
+    assert controlplane.timesketch_fields({'time': None}, fallback_when=1000)['time_source'] == 'process_create'
+    assert controlplane.timesketch_fields({'time': None}, fallback_when=1000, fallback_desc='image capture time used as fallback')['time_source'] == 'image_capture'
+    assert controlplane.timesketch_fields({'time': None})['time_source'] is None

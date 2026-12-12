@@ -72,3 +72,10 @@ def test_gecko_and_webkit_automation_flags_are_identified():
     # and plain firefox browsing stays unparsed-but-identified
     plain = classify_process("firefox.exe", "firefox.exe")
     assert "browser_unparsed:firefox" in plain.evidence
+
+
+def test_internet_explorer_is_selected_and_its_protocol_is_unparsed():
+    for name in ('iexplore', 'iexplore.exe'):
+        result = classify_process(name, '', scope='auto')
+        assert result.selected and result.role == 'browser'
+        assert 'browser_unparsed:iexplore' in result.evidence
