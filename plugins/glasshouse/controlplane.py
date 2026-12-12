@@ -15,18 +15,19 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
 from volatility3.plugins.windows import cmdline, handles as win_handles, netscan, pslist, psscan, vadinfo
 from volatility3.framework.symbols.windows.extensions import network
-from volatility3.plugins.glasshouse.parsers.model import Action, Kind, Risk
-from volatility3.plugins.glasshouse.parsers import cdp, playwright
-from volatility3.plugins.glasshouse.parsers.scan import Hit, MemoryScanner, Region, coverage_record, coverage_summary
-from volatility3.plugins.glasshouse.parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
-from volatility3.plugins.glasshouse.parsers.pairing import pair_responses
-from volatility3.plugins.glasshouse.parsers.canary import CanaryMatcher
-from volatility3.plugins.glasshouse.parsers.redact import sanitize_text, redact_text
-from volatility3.plugins.glasshouse.parsers.transport import HandleRef, TransportMatch, match_transports
-from volatility3.plugins.glasshouse.parsers.attribution import BROWSER_NAMES, RUNTIME_NAMES, image_from_command
-from volatility3.plugins.glasshouse.parsers.yaratriage import YaraTriage
-from volatility3.plugins.glasshouse.parsers.mcp import correlate_agent_intent
-from volatility3.plugins.glasshouse.parsers.attribution import classify_process, derive_child_signals
+from .parsers.model import Action, Kind, Risk
+from .parsers import cdp, playwright
+from .parsers.scan import Hit, MemoryScanner, Region, coverage_record, coverage_summary
+from .parsers.rules import EvidenceRecord, find_new_origin_after_sensitive, find_possible_sensitive_transfer
+from .parsers.pairing import pair_responses
+from .parsers.canary import CanaryMatcher
+from .parsers.redact import sanitize_text, redact_text
+from .parsers.transport import HandleRef, TransportMatch, match_transports
+from .parsers.attribution import BROWSER_NAMES, RUNTIME_NAMES, image_from_command
+from .parsers.yaratriage import YaraTriage
+from .parsers.corroboration import attach_corroboration
+from .parsers.mcp import correlate_agent_intent
+from .parsers.attribution import classify_process, derive_child_signals
 
 
 def _read_process_pe_version(context, config_path, proc, process_name):
@@ -86,9 +87,18 @@ def aggregate_hits(hits, all_hits=False):
     return list(counts.values())
 
 
-#: Per-process handle-table entries walked before evidence is capped.
+#: Upper bound of the user-mode canonical range; a "process" whose VADs start
+#: above this is pool residue pointing at a reused page table, not a process.
+_USER_SPACE_LIMIT = 0x800000000000
+#: Per-process handle-table rows kept before evidence is capped.
 HANDLE_ENTRY_CAP = 8192
-HANDLE_WALK_SECONDS = 10.0
+#: Default wall-clock budget for the whole handle walk.  One number is used by
+#: the option declaration, the config fallback and the per-process default, so
+#: the documented timeout is the one that runs.
+HANDLE_WALK_SECONDS = 120.0
+#: Rows whose names are pipe-shaped are kept before unrelated File handles when
+#: the entry cap truncates a table.
+_PIPE_NAME_HINTS = ("\\pipe\\", "namedpipe", "device\\namedpipe")
 #: Every YARA-derived row carries this label; a rule match is a content
 #: triage signal and never evidence of an action or of malicious activity.
 YARA_TRIAGE_LABEL = "TRIAGE SIGNAL ONLY — not evidence of malicious activity; not protocol evidence"
@@ -287,6 +297,12 @@ def _is_loopback(address) -> bool:
     return text.startswith("127.")
 
 
+#: Ports Chrome genuinely opens for its own services (Cast, mDNS/DNS-SD, SSDP,
+#: XMPP-based sync).  An unflagged listener on one of these is not evidence of
+#: an in-process CDP endpoint and used to flood real images.
+_BROWSER_SERVICE_PORTS = frozenset({1900, 5353, 8008, 8009, 5222, 5223})
+
+
 class ControlPlane(interfaces.plugins.PluginInterface):
     """Scan likely browser and controller processes, returning normalized events."""
     _required_framework_version = (2, 0, 0)
@@ -310,7 +326,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="stats", description="Log scanner candidate/rejection/hit summary", default=False, optional=True),
             requirements.BooleanRequirement(name="skip-net", description="Skip best-effort netscan correlation", default=False, optional=True),
             requirements.IntRequirement(name="max-region-mb", description="Mark VADs above this size as large (still scanned)", default=512, optional=True),
-            requirements.IntRequirement(name="handle-walk-timeout", description="Wall-clock budget in seconds for the whole handle-table walk (0 = no budget)", default=20, optional=True),
+            requirements.IntRequirement(name="handle-walk-timeout", description="Wall-clock budget in seconds for the whole handle-table walk (0 = no budget)", default=int(HANDLE_WALK_SECONDS), optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
             requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
@@ -652,6 +668,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             servers_by_local_port.setdefault(int(server[2]), []).append(server)
 
         actions = []
+        skipped_service_ports = set()
         for pid, address, port, matched in listeners:
             display_address = str(address) if address is not None else "unknown"
             if matched:
@@ -659,6 +676,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                           else "listener matches a declared browser debugging port")
                 flags = ["debug_port_listener"] + (["debug_port_ephemeral"] if pid in dynamic_port_pids else [])
                 confidence = .55 if pid in dynamic_port_pids else .7
+            elif port in _BROWSER_SERVICE_PORTS:
+                # Cast/mDNS/SSDP/XMPP listeners are ordinary browser services,
+                # not a debug endpoint: skipping them is deliberate, and the
+                # count is reported instead of hidden.
+                skipped_service_ports.add(port)
+                continue
             else:
                 detail = "browser-owned TCP listener with no matching --remote-debugging-port flag (possible in-process CDP enablement)"
                 flags = ["debug_port_listener", "no_debug_port_flag"]
@@ -731,15 +754,21 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 target=f"{str(local_addr) if local_addr is not None else 'unknown'}:{local_port}",
                 detail=detail, risk=Risk.MEDIUM, flags=flags, confidence=confidence,
             )))
+        if skipped_service_ports:
+            self._network_service_ports = sorted(skipped_service_ports)
+            vollog.info("Glasshouse netscan: skipped %d flagged-less browser listener(s) on known browser service ports %s",
+                        len(skipped_service_ports), sorted(skipped_service_ports))
         return actions
 
     @staticmethod
-    def _annotate_hit(hit):
+    def _annotate_hit(hit, browser_role=False):
         """Score recovered hits on provenance, not only on 'method is known'.
 
         A message carved from a file-backed region (page cache, hostile page
         content ingested by an agent) is weaker evidence than one from a
-        private heap, and an RWX region is itself suspicious (malfind-style).
+        private heap, and an RWX region is suspicious (malfind-style) — except
+        inside a browser, where V8 allocates RWX pages for JIT as a matter of
+        course, so it is recorded as information and never raises risk.
         An unexpected Hit/Action shape must never kill a scan that already
         spent ten minutes reading memory: the hit is kept, flagged with
         ``annotate_error`` where the action can hold flags, and processing
@@ -755,7 +784,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 action.confidence = round(action.confidence * 0.6, 2)
             protection = (region.protection or "").upper()
             if "EXECUTE" in protection and "WRITE" in protection:
-                action.add_flag("rwx_region", Risk.MEDIUM)
+                if browser_role:
+                    action.add_flag("rwx_region_browser_jit")
+                else:
+                    action.add_flag("rwx_region", Risk.MEDIUM)
         except Exception as exc:
             try:
                 hit.action.add_flag("annotate_error")
@@ -764,7 +796,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             vollog.warning("Glasshouse hit annotation skipped for unexpected Action shape (%s); hit kept",
                            type(exc).__name__)
 
-    def _read_handles(self, proc, pid, time_budget=HANDLE_WALK_SECONDS):
+    def _read_handles(self, proc, pid, time_budget=None):
         """Walk one process handle table into transport.HandleRef rows.
 
         Real kernel-object work: handle table -> _HANDLE_TABLE_ENTRY ->
@@ -772,9 +804,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         what proves two processes share one pipe object.  Two safety valves
         keep a real dump from stalling the run: an entry cap and a wall-clock
         budget (a pathological or hostile table stops the walk, it does not
-        stop the scan).
+        stop the scan).  Pipe-shaped file handles are kept ahead of unrelated
+        entries, so the cap cannot silently discard the debug pipe.
         """
         rows = []
+        if time_budget is None:
+            time_budget = HANDLE_WALK_SECONDS
         started = time.monotonic()
         try:
             object_table = proc.ObjectTable
@@ -798,13 +833,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             return rows
         truncated = False
         time_boxed = False
+        priority, rest = [], []
+        # The debug-pipe handle sits at an arbitrary index in table order, so a
+        # plain first-N cap can drop exactly the evidence that matters.  Keep
+        # pipe-shaped File handles first, then fill the remaining budget with
+        # whatever else the table holds.
         try:
             for entry in win_handles.Handles.handles(self.context, kernel_name, object_table):
-                if len(rows) >= HANDLE_ENTRY_CAP:
-                    truncated = True
-                    break
                 if time.monotonic() - started > time_budget:
                     time_boxed = True
+                    break
+                if len(priority) + len(rest) >= HANDLE_ENTRY_CAP * 4:
+                    truncated = True
                     break
                 try:
                     obj_type = entry.get_object_type(type_map, cookie)
@@ -826,18 +866,26 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             obj_name = str(entry.NameInfo.Name.String or "")
                         except Exception:
                             obj_name = ""
-                    rows.append(HandleRef(pid, int(entry.HandleValue), int(entry.Body.vol.offset),
-                                          str(obj_type), obj_name))
+                    ref = HandleRef(pid, int(entry.HandleValue), int(entry.Body.vol.offset),
+                                    str(obj_type), obj_name)
+                    lowered = obj_name.lower()
+                    pipe_shaped = (str(obj_type) == "File"
+                                   and (not obj_name
+                                        or any(hint in lowered for hint in _PIPE_NAME_HINTS)))
+                    (priority if pipe_shaped else rest).append(ref)
                 except Exception:
                     continue
         except Exception as exc:
             vollog.warning("Glasshouse PID %d handle table walk failed (%s); transport evidence incomplete",
                            pid, type(exc).__name__)
+        rows = (priority + rest)[:HANDLE_ENTRY_CAP]
+        if len(priority) + len(rest) > HANDLE_ENTRY_CAP:
+            truncated = True
         if truncated:
-            vollog.warning("Glasshouse PID %d handle table truncated at %d entries; transport evidence incomplete",
-                           pid, HANDLE_ENTRY_CAP)
+            vollog.warning("Glasshouse PID %d handle table truncated at %d kept entries (%d pipe-shaped file handles retained first); transport evidence incomplete",
+                           pid, len(rows), len(priority))
         if time_boxed:
-            vollog.warning("Glasshouse PID %d handle walk time-boxed after %.1fs (%d rows); transport evidence incomplete",
+            vollog.warning("Glasshouse PID %d handle walk time-boxed after %.1fs (%d kept rows); transport evidence incomplete",
                            pid, time_budget, len(rows))
         if truncated or time_boxed:
             try:
@@ -922,6 +970,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if ("--remote-debugging-pipe" in cmd or "-juggler-pipe" in cmd
                     or "--inspector-pipe" in cmd):
                 pipe_pids.add(pid)
+            # One budget: the per-process walk uses the same limit as the
+            # overall deadline, and the loop re-checks the deadline before
+            # each walk so one pathological table skips the rest rather than
+            # overshooting silently.
             holds[pid] = self._read_handles(proc, pid)
         matches = match_transports(holds, browser_like, names, pipe_pids)
         signals = {}
@@ -965,6 +1017,24 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             vollog.warning("Glasshouse PID %d scan skipped: VAD traversal unavailable (%s); unreadable_bytes=unknown",
                            pid, type(exc).__name__)
             return [], {}
+        # Pool-scanned residue can point at a DirectoryTableBase the kernel has
+        # since reused, which silently hands a dead process the new process's
+        # VADs.  Refuse a ghost whose ranges are not in user space.
+        if getattr(self, "_proc_origins", {}).get(pid) == "psscan":
+            probe = []
+            try:
+                for index, vad in enumerate(vad_iter):
+                    probe.append(int(vad.get_start()))
+                    if index >= 7:
+                        break
+            except Exception:
+                probe = probe or []
+            vad_iter = iter(vad_root.traverse()) if probe else vad_iter
+            if probe and min(probe) >= _USER_SPACE_LIMIT:
+                vollog.warning("Glasshouse PID %d (%s) skipped: pool-scanned process VADs are outside user space "
+                               "(likely DirectoryTableBase reuse); not scanned and not treated as absence of evidence",
+                               pid, process_name)
+                return [], {}
         kernel = self.context.modules[self.config["kernel"]]
         try:
             protect_values = vadinfo.VadInfo.protect_values(self.context, layer_name, kernel.symbol_table_name)
@@ -1160,7 +1230,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             # offending option and falls back to its default instead of
             # killing a run that is already minutes into memory reads.
             options = {}
-            for option, default in (("rule-span-mb", 16), ("handle-walk-timeout", 20)):
+            for option, default in (("rule-span-mb", 16), ("handle-walk-timeout", HANDLE_WALK_SECONDS)):
                 try:
                     options[option] = max(0, int(self.config.get(option, default)))
                 except (TypeError, ValueError):
@@ -1264,7 +1334,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     getattr(self, "_candidate_total", len(diagnostics)), len(candidates), getattr(self, "_cmdline_unavailable", 0))
             cve_summary = None
             if self.config.get("cve-context", False):
-                from volatility3.plugins.glasshouse.parsers.cve_context import context_for_inventory
+                from .parsers.cve_context import context_for_inventory
                 inventory = []
                 for proc, pid, name, _command, role, _evidence in candidates:
                     if name.lower() == "chrome.exe":
@@ -1320,7 +1390,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         hit.action.confidence = min(hit.action.confidence, 0.3)
                         hit.action.add_flag("renderer_content_may_be_untrusted")
                     try:
-                        self._annotate_hit(hit)
+                        self._annotate_hit(hit, browser_role=(role == "browser"))
                     except Exception as exc:
                         try:
                             hit.action.add_flag("annotate_error")
@@ -1337,8 +1407,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             # rows: attempts without outcomes must not read as successes.
             # Each rule call is guarded: one unexpected Action shape must not
             # kill the scan after the expensive part is already done.
+            # Pair only where a handle walk proved the process holds a debug
+            # pipe: one pipe object per process is independent transport
+            # evidence, unlike a bare matching message id.
+            trusted_pids = {
+                ref.pid for match in getattr(self, "_transport_matches", ())
+                if getattr(match, "confidence", 0) >= 0.6
+                for ref in match.refs
+            }
+            self._pairing_trusted_pids = trusted_pids
             try:
-                pair_responses(evidence_records)
+                pair_responses(evidence_records, trusted_pids=trusted_pids)
             except Exception as exc:
                 vollog.warning("Glasshouse response pairing skipped (%s)", type(exc).__name__)
             try:
@@ -1390,6 +1469,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             triage_hits_total, triage_errors_total)
                 vollog.info("Glasshouse stats transports: row_errors=%d (transport_row_errors; malformed matches skipped, run continued)",
                             len(transport_errors))
+                vollog.info("Glasshouse stats pairing: trusted_processes=%d (response pairing only where a handle walk proved the debug pipe)",
+                            len(getattr(self, "_pairing_trusted_pids", ())))
+                if getattr(self, "_network_service_ports", None):
+                    vollog.info("Glasshouse stats network: skipped_service_ports=%s (browser service listeners, not debug endpoints)",
+                                self._network_service_ports)
                 mib = 1024 * 1024
                 coverage = coverage_summary(getattr(self, "_coverage_stats", ()))
                 reasons = ", ".join(
@@ -1496,6 +1580,15 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "count": 1, "offset": min(offsets) if offsets else 0,
                     "session": "", "message_id": None, "source": "sequence-rules", "confidence": finding.confidence,
                     "evidence_offsets": offsets, "corroboration": []})
+            # Link independent layers (kernel handle, socket, protocol, VAD,
+            # canary) so corroboration is derived rather than hand-assigned.
+            try:
+                corroborated = attach_corroboration(all_records)
+                if corroborated:
+                    vollog.info("Glasshouse corroboration: %d record(s) backed by an independent layer", corroborated)
+            except Exception as exc:
+                vollog.warning("Glasshouse corroboration linking skipped (%s); records keep their own confidence",
+                               type(exc).__name__)
             for record in all_records:
                 created = create_ms_by_pid.get(record.get("pid"))
                 record.update(timesketch_fields(record, fallback_when=created if created is not None else capture_ms,

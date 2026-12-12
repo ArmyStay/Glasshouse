@@ -24,3 +24,19 @@ def test_adapter_imports_and_instantiates_config_without_an_image():
     summary = module.self_check()
     assert "kernel" in summary["requirements"]
     assert "kernel" in summary["config_keys"]
+
+
+def test_package_imports_without_the_volatility_plugin_namespace():
+    # `pip install .` exposes the library as top-level `glasshouse`; the
+    # intra-package imports must therefore be relative, or that layout is
+    # unimportable even though `vol -p ./plugins` works.
+    import subprocess, sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-c", "import glasshouse.controlplane as c; print(c.ControlPlane.__name__)"],
+        cwd=str(root), env={"PYTHONPATH": str(root / "plugins"), "PATH": "/usr/bin:/bin"},
+        capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ControlPlane"

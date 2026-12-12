@@ -27,7 +27,8 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Carves **CDP** commands/events, **Playwright** call records, and **MCP `tools/call`** records from process heaps — UTF-8 and UTF-16LE, including messages smuggled inside `Target.sendMessageToTarget`.
 - Validates every CDP method against a table generated from the official protocol definition (681 commands / 232 events, drift-tested).
 - **Attributes the controller by evidence**, not by name: shared pipe handles to the browser's debug transport, `--remote-debugging-pipe` children, `netscan` listeners, Playwright `file:line` metadata.
-- Recovers response-shaped records but **does not automatically pair outcomes**: heap residue alone cannot reliably establish their transport or connection lifetime.
+- Pairs response outcomes **only where the handle walk proved the transport**: a shared debug pipe is independent evidence, so a denied command shows `outcome=error` and does not complete a rule sequence. Responses from processes without that evidence stay flagged `response_transport_unverified`.
+- Populates each record's **`corroboration`** list from independent layers (kernel handle, socket, protocol, VAD section, canary) for the same process, and derives a small confidence increment from the agreement instead of a hand-assigned guess.
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
 - Emits a readable table or Timesketch-compatible JSONL.
 
@@ -36,8 +37,9 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Recovered Playwright lifecycle records can link frames/pages to a browser
   context when their parents are unambiguous; missing or stale records can
   prevent or mislead correlation. A context can contain multiple pages.
-  Automatic response pairing is disabled because connection identity cannot
-  currently be established from unframed heap residue.
+  Response pairing needs a handle-proven debug pipe in the same process; a
+  matching message id alone is still never sufficient, and a process with one
+  proven pipe is assumed to have one transport.
 - MCP navigation-target matches without timestamps are possible leads, not proof
   that a tool call caused an action. Different processes are not joined, and two
   equally close candidates are flagged `agent_correlation_ambiguous` instead of
@@ -54,6 +56,18 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
   and the JSONL coverage record; a negative result is not proof of absence.
 - VAD mapping gaps are labelled unknown: they can include reserved space,
   paged-out memory and other states. They are not a committed-byte denominator.
+  Pool-scanned processes whose VADs fall outside user space are skipped and
+  warned about (possible `DirectoryTableBase` reuse) rather than trusted.
+- Inside a browser, RWX pages are ordinary V8 JIT and are recorded as
+  information, not risk. Unflagged listener rows skip Chrome's own service
+  ports (Cast 8008/8009, mDNS 5353, SSDP 1900, XMPP 5222/5223).
+- `corroboration` is layer agreement, not proof of causation: two independent
+  layers can be wrong in the same direction, and the confidence increment is
+  small and capped.
+- Origins are compared by public-suffix registrable domain. Private-suffix
+  preview hosts (for example two `*.vercel.app` deployments) therefore count
+  as different sites; the apex comparison planned in [DEPTH_PLAN](docs/DEPTH_PLAN.md)
+  is not implemented.
 - BiDi command/event/response shapes have synthetic coverage, not real-image
   validation; binary CBOR transport is not carved. CBOR switch detection is a
   command-line indication, not proof of transport contents. Colliding PID
@@ -65,6 +79,11 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 Red teams are building adversary-emulation tiers around `browser-use`-style agents and measuring which defenses catch them. Glasshouse gives the blue side a forensic answer: after an emulated session, the memory image shows what the control plane actually left behind — kernel-side evidence (shared handles, listener ports) and user-side protocol messages. That matters most in evasive configurations: Chrome 136+ ignores the `--remote-debugging-port` flag on default profiles (see [FALSE_POSITIVE_NOTES](docs/FALSE_POSITIVE_NOTES.md)), so a flag-only detector goes quiet while automation is live — while the handle walk still finds the pipe the driver and the browser share. That makes Glasshouse a detection-coverage validation tool, not just incident response. A plan for a scripted red-team test mode (scenario tiers + coverage scoring — plan only, not yet implemented) is in [REDTEAM_TEST_MODE_PLAN](docs/REDTEAM_TEST_MODE_PLAN.md).
 
 ## Quickstart
+
+This is the only supported way to run the plugin. `pip install .` installs the
+parsers as a top-level `glasshouse` library (useful for embedding or testing),
+but Volatility discovers plugins only under its own `volatility3.plugins`
+namespace, so an installed copy is **not** a working `vol` plugin.
 
 ```bash
 python -m pip install volatility3

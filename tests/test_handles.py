@@ -135,9 +135,27 @@ def test_read_handles_walks_the_object_manager(monkeypatch):
                         classmethod(lambda cls, context, kernel_module_name, handle_table: iter(entries)))
     plugin = SimpleNamespace(context=SimpleNamespace(), config={"kernel": "nt"})
     rows = controlplane.ControlPlane._read_handles(plugin, SimpleNamespace(ObjectTable=object()), 4412)
+    # Pipe-shaped File handles are kept first, so a cap can never drop them
+    # ahead of unrelated objects; the unparseable entry is skipped.
     assert [(r.handle, r.object_name) for r in rows] == [
-        (0x1C, r"\Device\NamedPipe\chrome.devtools.0"), (0x20, r"\REGISTRY\MACHINE\SOFTWARE"), (0x24, "")]
+        (0x1C, r"\Device\NamedPipe\chrome.devtools.0"), (0x24, ""), (0x20, r"\REGISTRY\MACHINE\SOFTWARE")]
     assert rows[0].object_address == 0xFFFF1000 and rows[0].pid == 4412
+
+
+def test_entry_cap_keeps_pipe_handles_ahead_of_registry_noise(monkeypatch):
+    entries = [_FakeEntry(0x100 + i, 0xFFFF0000 + i, "Key", r"\REGISTRY\MACHINE\X" + str(i))
+               for i in range(10)]
+    entries.append(_FakeEntry(0x7FF, 0xFFFF9000, "File", r"\Device\NamedPipe\chrome.devtools.0"))
+    monkeypatch.setattr(controlplane.win_handles.Handles, "get_type_map",
+                        classmethod(lambda cls, context, kernel_module_name: {}))
+    monkeypatch.setattr(controlplane.win_handles.Handles, "find_cookie",
+                        classmethod(lambda cls, context, kernel_module_name: None))
+    monkeypatch.setattr(controlplane.win_handles.Handles, "handles",
+                        classmethod(lambda cls, context, kernel_module_name, handle_table: iter(entries)))
+    monkeypatch.setattr(controlplane, "HANDLE_ENTRY_CAP", 3)
+    plugin = SimpleNamespace(context=SimpleNamespace(), config={"kernel": "nt"})
+    rows = controlplane.ControlPlane._read_handles(plugin, SimpleNamespace(ObjectTable=object()), 4412)
+    assert [row.handle for row in rows] == [0x7FF, 0x100, 0x101]
 
 
 def test_handle_transport_rows_shape():

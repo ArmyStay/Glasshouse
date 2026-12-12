@@ -98,7 +98,12 @@ def test_hits_carry_their_vad_region_and_provenance_lowers_confidence(monkeypatc
     rwx = Region(0x2000, 0x100, True, "", "PAGE_EXECUTE_READWRITE")
     action2 = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE)
     controlplane.ControlPlane._annotate_hit(Hit(0x2010, action2, rwx))
-    assert "rwx_region" in action2.flags
+    assert "rwx_region" in action2.flags and action2.risk.value == "medium"
+    # Inside a browser the same protection is ordinary V8 JIT, not a finding.
+    browser_action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE)
+    controlplane.ControlPlane._annotate_hit(Hit(0x2010, browser_action, rwx), browser_role=True)
+    assert "rwx_region_browser_jit" in browser_action.flags
+    assert browser_action.risk.value == "info" and "rwx_region" not in browser_action.flags
 
 
 def test_child_signals_select_an_unlabelled_runtime_as_controller():
@@ -170,3 +175,12 @@ def test_anchor_spray_in_process_memory_still_recovers_cdp(monkeypatch, caplog):
     assert stats['anchors_dropped_by_parser']['playwright'] > 0
     assert stats['truncated_regions'] == 1
     assert any('anchor budget' in record.message for record in caplog.records)
+
+
+def test_pool_scan_ghost_with_reused_page_table_is_not_scanned(monkeypatch):
+    data = b'{"id":1,"method":"Page.navigate","params":{}}'
+    plugin, proc, _layer = _fake_plugin(monkeypatch, [(0x1000, len(data))], [FakeVad(0x1000, len(data))], data=data)
+    plugin._proc_origins = {10: "psscan"}
+    monkeypatch.setattr(controlplane, "_USER_SPACE_LIMIT", 0x100)  # synthetic: VADs look "kernel"
+    hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, "ghost.exe")
+    assert hits == [] and stats == {}

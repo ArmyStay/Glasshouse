@@ -210,20 +210,25 @@ def test_scanner_reports_skipped_regions_and_inaccessible_reads():
     assert scanner.stats["bytes_skipped_over_budget"] == 36
 
 
-def test_large_region_scans_until_per_region_budget():
-    message = b'{"id":91,"method":"Page.navigate","params":{}}'
+def test_region_budget_scans_head_and_tail_not_only_the_head():
     chunk = 128
-    blob = b"X" * (chunk * 2) + message + b"Y" * (chunk - len(message))
+    middle = b'{"id":92,"method":"Page.reload","params":{}}'
+    tail = b'{"id":91,"method":"Page.navigate","params":{}}'
+    # [head window][middle: unscanned][tail window]
+    blob = (b"X" * (chunk + 8) + middle + b"Y" * (chunk - 8 - len(middle) - 60)
+            + b"Z" * 60 + tail + b"W" * (chunk - len(tail)))
     region = Region(0, len(blob))
     full = MemoryScanner(lambda o, n: blob[o:o+n], [region], chunk_size=chunk, overlap=0,
                          max_region=chunk, max_scan=chunk * 3)
-    hits = list(full.scan())
-    assert len(hits) == 1 and hits[0].action.message_id == 91
-    assert full.stats["bytes_scanned"] == chunk * 3
+    assert [hit.action.message_id for hit in full.scan()] == [92, 91]
+    assert full.stats["bytes_scanned"] == len(blob)
     limited = MemoryScanner(lambda o, n: blob[o:o+n], [region], chunk_size=chunk, overlap=0,
                             max_region=chunk, max_scan=chunk * 2)
-    assert list(limited.scan()) == []
-    assert limited.stats["bytes_skipped_over_budget"] == chunk
+    found = {hit.action.message_id for hit in limited.scan()}
+    assert found == {91}                       # tail recovered, middle skipped
+    assert limited.stats["tail_window_scanned"] is True
+    assert limited.stats["bytes_scanned"] == chunk * 2      # head and tail counted once
+    assert limited.stats["bytes_skipped_over_budget"] == len(blob) - chunk * 2
 
 
 def test_local_canary_serves_page_without_external_resources():

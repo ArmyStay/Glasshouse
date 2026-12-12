@@ -26,6 +26,22 @@ known limitation, not a regression:
   sessions use a handle, not a TCP socket. `netscan` correlation reports
   nothing for them by design; the handle walk (`source: handles`) is the
   only witness. Absence of netscan rows is not evidence of absence.
+- **Pairing requires proven transport:** a response is matched to a command
+  only when the process's handle walk found a debug pipe (one pipe object, so
+  its CDP ids are not shared with another client) or the caller proved a single
+  connection. Everything else is flagged `response_transport_unverified`; a
+  matching id is never enough on its own.
+- **`corroboration` is layer agreement:** entries list other layers of the same
+  process (kernel handle, socket, protocol, VAD section, canary). It raises
+  confidence slightly and never lowers it; agreement is not causation.
+- **RWX inside a browser is JIT:** `rwx_region_browser_jit` is information.
+  Only non-browser RWX pages raise risk to medium.
+- **Unflagged listeners on Chrome service ports are skipped:** Cast
+  (8008/8009), mDNS (5353), SSDP (1900) and XMPP (5222/5223) are ordinary
+  browser services; the skip is counted and logged.
+- **Pool-scanned ghosts are sanity-checked:** a `psscan` process whose VADs
+  start outside user space is skipped with a warning, because a reused
+  `DirectoryTableBase` would otherwise lend it another process's memory.
 - **Renderer hits are excluded from agent-intent correlation:** a renderer can
   contain page-controlled copies of protocol shapes, so its rows are never
   matched to an MCP tool call.
@@ -37,8 +53,9 @@ known limitation, not a regression:
   That is an environment problem — re-run with a warmed cache, and never
   read a symbol failure as "no evidence".
 - **Handle walks can be partial:** large tables are truncated at
-  `HANDLE_ENTRY_CAP`, time-boxed per process, and budget-limited across
-  processes (`--handle-walk-timeout`); affected rows carry
+  `HANDLE_ENTRY_CAP` (pipe-shaped file handles are kept first, so the debug
+  pipe usually survives), time-boxed per process, and budget-limited across
+  processes (`--handle-walk-timeout`, default 120 s); affected rows carry
   `handle_walk_partial`.
 - **The unlabelled driver may need its evidence chain intact:** if the
   driver's browser child dies before capture or its handle table is paged

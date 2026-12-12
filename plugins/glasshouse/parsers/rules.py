@@ -19,7 +19,7 @@ import ipaddress
 from typing import Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from .model import Action, Kind, Risk
+from .model import SENSITIVE_KINDS, Action, Kind, Risk
 from .pw_lifecycle import context_groups
 
 
@@ -121,7 +121,14 @@ def _sensitive_access(action: Action) -> bool:
     # successful read, so it must not complete a sensitive-access sequence.
     if action.outcome == "error":
         return False
-    if action.kind in (Kind.READ_COOKIES, Kind.READ_STORAGE):
+    # Aligned with model.SENSITIVE_KINDS: a screenshot, page export or file
+    # upload followed by a cross-site request is the "read it, then send it
+    # somewhere new" pattern, not only cookies/storage.
+    if action.kind in SENSITIVE_KINDS and action.kind not in (Kind.READ_PAGE,):
+        return True
+    if action.kind == Kind.READ_PAGE and bool(
+        set(action.flags) & {"agent_intent", "mcp_tool_call"}
+    ):
         return True
     return action.kind == Kind.EVALUATE and bool(
         set(action.flags) & {"cookie_access", "storage_access", "credential_access"}
@@ -142,8 +149,9 @@ def _finding_confidence(base: float, evidence: Tuple[EvidenceRecord, ...]) -> fl
     """Score confidence on corroboration, not on 'the method name is known'.
 
     Evidence from several distinct VAD regions is independent corroboration;
-    a single region could hold one planted block of hostile page content.
-    File-backed regions (page cache, mapped files) weaken the score further.
+    a single region could hold one planted block of hostile page content, and
+    records with no provenance at all are weaker still.  File-backed evidence
+    is discounted once, on the action, not again here.
     """
     if not evidence:
         return 0.0
@@ -158,10 +166,15 @@ def _finding_confidence(base: float, evidence: Tuple[EvidenceRecord, ...]) -> fl
             if getattr(region, "path", ""):
                 file_backed = True
     known = [item for item in regions if item is not None]
-    diversity = len(set(known)) / len(evidence) if known else 1.0
+    unknown = len(regions) - len(known)
+    # Diversity is measured over records that HAVE provenance; missing
+    # provenance is penalised separately instead of scoring as agreement.
+    diversity = len(set(known)) / len(known) if known else 0.0
     factor = 0.7 + 0.3 * diversity
-    if file_backed:
-        factor *= 0.6
+    if unknown:
+        factor *= max(0.75, 1.0 - 0.05 * unknown)
+    # File-backed evidence is already discounted on the action itself
+    # (``_annotate_hit``); discounting it a second time here double-counted it.
     return round(base * factor, 2)
 
 

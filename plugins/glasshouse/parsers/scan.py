@@ -29,32 +29,6 @@ class Hit:
     region: Optional[Region] = None
 
 
-def _looks_utf16le(data: bytes) -> int:
-    """Return the phase (0 or 1) of a plausible UTF-16LE ASCII run, else -1.
-
-    .NET, Java and PowerShell heaps store protocol messages as UTF-16LE.
-    Detection samples the head of the chunk: paired ASCII code units leave
-    their high byte zero.
-    """
-    sample = data[:8192]
-    if len(sample) < 32:
-        return -1
-    best_phase, best_score = -1, 0.0
-    for phase in (0, 1):
-        lows, highs = sample[phase::2], sample[phase + 1 :: 2]
-        count = min(len(lows), len(highs))
-        if count < 16:
-            continue
-        good = 0
-        for low, high in zip(lows[:count], highs[:count]):
-            if high == 0 and (0x20 <= low < 0x7F or low in (0x09, 0x0A, 0x0D)):
-                good += 1
-        score = good / count
-        if score > best_score:
-            best_phase, best_score = phase, score
-    return best_phase if best_score >= 0.6 else -1
-
-
 def _expand_utf16le(data: bytes, phase: int) -> bytes:
     """Collapse UTF-16LE code units to a UTF-8-safe workspace.
 
@@ -247,6 +221,7 @@ class MemoryScanner:
             "bytes_unscanned_after_anchor_budget": 0,
             "resume_offsets": [],
             "truncated_regions": 0,
+            "tail_window_scanned": False,
         }
         for region in self.regions:
             if region.size <= 0:
@@ -265,12 +240,27 @@ class MemoryScanner:
             region_truncated = False
             remaining_anchors = {name: self.anchor_budget for name in parser_names.values()}
             step = self.chunk_size - self.overlap
-            rel = 0
+            # A budget smaller than the region used to scan only the head.  On
+            # a browser renderer the V8 cage is a multi-gigabyte reservation,
+            # so the tail is where recent evidence often lives: split the
+            # budget between the head and the tail instead.
+            if budget < region.size:
+                head_end = budget // 2
+                windows = [(0, head_end), (region.size - (budget - head_end), region.size)]
+                self.stats["tail_window_scanned"] = True
+            else:
+                windows = [(0, budget)]
+            positions = []
+            for window_start, window_end in windows:
+                cursor = window_start
+                while cursor < window_end:
+                    length = min(self.chunk_size, region.size - cursor, window_end - cursor)
+                    if length <= 0:
+                        break
+                    positions.append((cursor, length, window_end))
+                    cursor += step
             covered_until = 0
-            while rel < budget and covered_until < budget:
-                length = min(self.chunk_size, region.size - rel, budget - rel)
-                if length <= 0:
-                    break
+            for rel, length, window_end in positions:
                 try:
                     data = self.read(region.start + rel, length)
                 except Exception as exc:
@@ -282,10 +272,9 @@ class MemoryScanner:
                 if data is None or not isinstance(data, bytes) or not data:
                     if isinstance(data, bytes):
                         self.stats["bytes_empty_reads"] += length
-                    rel += step
                     continue
                 actual_len = min(len(data), length)
-                newly_covered = max(0, min(rel + actual_len, budget) - max(rel, covered_until))
+                newly_covered = max(0, min(rel + actual_len, window_end) - max(rel, covered_until))
                 self.stats["bytes_scanned"] += newly_covered
                 covered_until = max(covered_until, rel + actual_len)
                 chunk_base = region.start + rel
@@ -318,7 +307,9 @@ class MemoryScanner:
                         merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), phase)
                     else:
                         merged.append((lo, hi, phase))
-                for lo, hi, _phase in merged:
+                # ``_parity`` is the alignment phase that grouped this span;
+                # the expansion below re-establishes it from the bytes.
+                for lo, hi, _parity in merged:
                     raw = data[lo:hi]
                     workspaces.append((_expand_utf16le(raw, 0), lo, _utf16_map(0, len(raw) // 2 * 2)))
                 for data, workspace_base, map_src in workspaces:
@@ -404,7 +395,6 @@ class MemoryScanner:
                     # Every parser has spent its parse budget for this region.
                     # Stop reading it, but record where scanning stopped and
                     # how much was left unparsed so the gap can be targeted.
-                    self.stats["bytes_unscanned_after_anchor_budget"] += max(0, budget - covered_until)
+                    self.stats["bytes_unscanned_after_anchor_budget"] += max(0, window_end - covered_until)
                     self.stats["resume_offsets"].append(region.start + covered_until)
                     break
-                rel += step

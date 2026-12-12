@@ -65,3 +65,23 @@ def test_scanner_recovers_responses_for_pairing():
     hits = list(MemoryScanner(lambda o, n: blob[o:o + n], [Region(0, len(blob))]).scan())
     kinds = sorted((hit.action.direction, hit.action.outcome) for hit in hits)
     assert ("command", None) in kinds and ("response", "error") in kinds
+
+
+def test_handle_proven_transport_pairs_ids_and_flags_trust():
+    from glasshouse.parsers.rules import EvidenceRecord
+    command = Action("cdp", "command", "Storage.getCookies", Kind.READ_COOKIES, message_id=9)
+    denied = cdp.responses.parse({"id": 9, "error": {"code": -32601, "message": "denied"}})
+    records = [EvidenceRecord(4412, "python.exe", 1, command),
+               EvidenceRecord(4412, "python.exe", 2, denied)]
+    assert pair_responses(records, trusted_pids={4412}) == 1
+    assert command.outcome == "error" and "command_error" in command.flags
+    assert "transport_trusted_by_handle_evidence" in denied.flags
+    assert "response_transport_unverified" not in denied.flags
+    # A process without proven transport keeps the conservative behaviour.
+    other = Action("cdp", "command", "Storage.getCookies", Kind.READ_COOKIES, message_id=9)
+    other_denied = cdp.responses.parse({"id": 9, "error": {"code": -1, "message": "denied"}})
+    other_records = [EvidenceRecord(7, "node.exe", 1, other),
+                     EvidenceRecord(7, "node.exe", 2, other_denied)]
+    assert pair_responses(other_records, trusted_pids={4412}) == 0
+    assert other.outcome is None
+    assert "response_transport_unverified" in other_denied.flags
