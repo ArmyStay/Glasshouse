@@ -178,7 +178,7 @@ def test_script_mapping_detail_composes_the_launch_chain():
         r"C:\Users\lab\driver.js", 0x7FF6A0000,
         token={"session": 1, "integrity": "Medium", "sid": "S-1-5-21-1-2-3-1001"},
         created="2026-02-10T12:00:00+00:00", parent_pid=678, parent_name="explorer.exe",
-        parent_delta_s=1.3)
+        parent_delta_s=1.3, role="controller")
     assert detail == ("driver script: C:\\Users\\lab\\driver.js (mapped from disk, VAD 0x7ff6a0000); "
                       "launch chain: process created 2026-02-10T12:00:00+00:00, "
                       "parent PID 678 explorer.exe, +1.3 s after the parent; "
@@ -193,3 +193,125 @@ def test_token_context_is_defensive_on_broken_structures():
             raise RuntimeError("unreadable object")
 
     assert _token_context(Broken()) == {}
+
+
+
+
+def test_candidates_passes_kernel_symbol_table_to_cmdline(monkeypatch):
+    plugin = _plugin({'kernel': 'kernel-module', 'scope': 'all', 'dead-processes': False})
+    plugin.context.modules = {'kernel-module': SimpleNamespace(symbol_table_name='kernel-symbols')}
+    proc = SimpleNamespace(UniqueProcessId=42, InheritedFromUniqueProcessId=0,
+                           ImageFileName=b'node.exe', vol=SimpleNamespace(offset=0x123))
+    monkeypatch.setattr(controlplane.pslist.PsList, 'list_processes', lambda **kw: [proc])
+    monkeypatch.setattr(controlplane.pslist.PsList, 'create_pid_filter', lambda *a: lambda p: False)
+    monkeypatch.setattr(controlplane.utility, 'array_to_string', lambda value: 'node.exe')
+    seen = []
+    def get_cmdline(context, table, process):
+        seen.append((table, process))
+        return 'node.exe driver.js'
+    monkeypatch.setattr(controlplane.cmdline.CmdLine, 'get_cmdline', get_cmdline)
+    monkeypatch.setattr(controlplane.ControlPlane, '_resolve_transports', lambda self, rows: ([], {}))
+    assert list(plugin._candidates())
+    assert seen == [('kernel-symbols', proc)]
+
+
+def test_process_layer_failure_reports_source_and_parent_type(caplog):
+    import logging
+    plugin = _plugin()
+    plugin.context.layers = {'raw': b'raw memory'}
+    plugin._proc_origins = {42: 'psscan'}
+    def broken(): raise TypeError('not a translation layer')
+    proc = SimpleNamespace(vol=SimpleNamespace(layer_name='raw'), add_process_layer=broken)
+    with caplog.at_level(logging.WARNING):
+        assert plugin._scan_process(proc, 42, 'node.exe') == ([], {})
+    assert 'source=psscan parent_layer=raw parent_type=bytes' in caplog.text
+
+
+def test_no_candidates_writes_diagnostic_and_warns_once(monkeypatch, tmp_path, caplog):
+    import logging
+    plugin = _plugin({'skip-net': True, 'jsonl': str(tmp_path / 'empty.jsonl')})
+    def candidates(self):
+        self._candidate_total = 1
+        self._cmdline_unavailable = 1
+        self._candidate_diagnostics = [{'pid': 55, 'name': 'other.exe', 'role': 'uncertain', 'evidence': ['no_role_evidence'], 'selected': False}]
+        return iter([])
+    monkeypatch.setattr(controlplane.ControlPlane, '_candidates', candidates)
+    captured = {}
+    class Grid:
+        def __init__(self, columns, generator): captured['generator'] = generator
+    monkeypatch.setattr(controlplane.renderers, 'TreeGrid', Grid)
+    with caplog.at_level(logging.WARNING):
+        plugin.run(); list(captured['generator'])
+    records = [json.loads(x) for x in (tmp_path / 'empty.jsonl').read_text().splitlines()]
+    assert len(records) == 1 and records[0]['action'] == 'no_candidates'
+    assert records[0]['source'] == 'candidate-selection' and records[0]['cmdline_unavailable'] == 1
+    assert records[0]['rejected_reasons'] == {'no_role_evidence': 1}
+    assert records[0]['processes'][0]['pid'] == 55
+    assert len([r for r in caplog.records if 'no candidates:' in r.message]) == 1
+    assert 'time_source' in records[0]
+
+
+def test_process_listing_emits_rows_without_scan_or_cmdline(monkeypatch, tmp_path):
+    plugin = _plugin({'kernel': 'module', 'scope': 'auto', 'dead-processes': False,
+                      'list-processes': True, 'skip-net': True, 'jsonl': str(tmp_path / 'p.jsonl')})
+    plugin.context.modules = {'module': SimpleNamespace(symbol_table_name='symbols')}
+    proc = SimpleNamespace(UniqueProcessId=42, InheritedFromUniqueProcessId=0,
+                           ImageFileName=b'iexplore.exe', vol=SimpleNamespace(offset=123))
+    monkeypatch.setattr(controlplane.pslist.PsList, 'list_processes', lambda **kw: [proc])
+    monkeypatch.setattr(controlplane.pslist.PsList, 'create_pid_filter', lambda *a: lambda p: False)
+    monkeypatch.setattr(controlplane.utility, 'array_to_string', lambda value: 'iexplore.exe')
+    def forbidden(*args, **kwargs): raise AssertionError('process layer/scan must not run')
+    monkeypatch.setattr(controlplane.cmdline.CmdLine, 'get_cmdline', forbidden)
+    monkeypatch.setattr(controlplane.ControlPlane, '_scan_process', forbidden)
+    monkeypatch.setattr(controlplane.psscan.PsScan, 'scan_processes', forbidden)
+    monkeypatch.setattr(controlplane.ControlPlane, '_resolve_transports', forbidden)
+    captured = {}
+    class Grid:
+        def __init__(self, columns, generator): captured['generator'] = generator
+    monkeypatch.setattr(controlplane.renderers, 'TreeGrid', Grid)
+    plugin.run(); list(captured['generator'])
+    rows = [json.loads(x) for x in (tmp_path / 'p.jsonl').read_text().splitlines()]
+    assert len(rows) == 1 and rows[0]['pid'] == 42 and rows[0]['selected']
+    assert 'browser_unparsed:iexplore' in rows[0]['role_evidence']
+    assert 'cmdline_not_attempted_listing_only' in rows[0]['role_evidence']
+
+
+def test_cmdline_failures_and_pid_filter_polarity(monkeypatch):
+    plugin = _plugin({'kernel': 'module', 'scope': 'all', 'dead-processes': False, 'pid': [9]})
+    plugin.context.modules = {'module': SimpleNamespace(symbol_table_name='symbols')}
+    procs = [SimpleNamespace(UniqueProcessId=n, InheritedFromUniqueProcessId=0,
+                ImageFileName=b'x', vol=SimpleNamespace(offset=n)) for n in (8, 9, 10)]
+    monkeypatch.setattr(controlplane.pslist.PsList, 'list_processes', lambda **kw: procs)
+    monkeypatch.setattr(controlplane.utility, 'array_to_string', lambda value: 'iexplore.exe')
+    def fail(context, table, proc): raise RuntimeError('unreadable')
+    monkeypatch.setattr(controlplane.cmdline.CmdLine, 'get_cmdline', fail)
+    monkeypatch.setattr(controlplane.ControlPlane, '_resolve_transports', lambda self, rows: ([], {}))
+    rows = list(plugin._candidates())
+    assert [r[1] for r in rows] == [9]
+    assert plugin._cmdline_unavailable == 3
+    assert sum(d['selected'] for d in plugin._candidate_diagnostics) == 1
+
+
+def test_script_mapping_only_labels_controllers_as_drivers():
+    assert controlplane.script_mapping_detail('a.js', 0).startswith('mapped script file:')
+    assert controlplane.script_mapping_detail('a.js', 0, role='controller').startswith('driver script:')
+
+
+def test_cve_context_emits_version_context_and_snapshot_hash(monkeypatch, tmp_path):
+    plugin = _plugin({'skip-net': True, 'cve-context': True, 'image-capture-time': '2026-11-10T00:00:00Z', 'jsonl': str(tmp_path / 'cve.jsonl')})
+    proc = SimpleNamespace()
+    monkeypatch.setattr(controlplane.ControlPlane, '_candidates', lambda self: iter([(proc, 40, 'chrome.exe', 'chrome.exe', 'browser', [])]))
+    monkeypatch.setattr(controlplane.ControlPlane, '_scan_process', lambda *args: ([], {}))
+    monkeypatch.setattr(controlplane, '_read_process_pe_version', lambda *args: (157, 0, 8103, 49))
+    plugin.config_path = 'test'
+    plugin._transport_matches, plugin._transport_names = [], {}
+    captured = {}
+    class Grid:
+        def __init__(self, columns, generator): captured['generator'] = generator
+    monkeypatch.setattr(controlplane.renderers, 'TreeGrid', Grid)
+    plugin.run(); list(captured['generator'])
+    rows = [json.loads(x) for x in (tmp_path / 'cve.jsonl').read_text().splitlines()]
+    record = next(r for r in rows if r['action'] == 'advisory_context')
+    assert record['time_source'] == 'image_capture'
+    assert record['cve_context']['comparisons'][0]['version_predates_release_with_fix']
+    assert 'context_only_not_exploitation' in record['flags']

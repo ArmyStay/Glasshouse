@@ -7,7 +7,7 @@ import re
 
 BROWSER_NAMES = frozenset({
     "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe",
-    "vivaldi.exe", "chromium.exe", "firefox.exe", "comet.exe", "atlas.exe",
+    "vivaldi.exe", "chromium.exe", "firefox.exe", "iexplore.exe", "iexplore", "comet.exe", "atlas.exe",
     "msedgewebview2.exe", "electron.exe", "headless_shell.exe",
     "chrome-headless-shell.exe", "chromium-headless-shell.exe",
 })
@@ -124,6 +124,8 @@ def classify_process(
         evidence.append("browser_image_name")
         if is_firefox:
             evidence.append("browser_unparsed:firefox")
+        if image in ("iexplore.exe", "iexplore") or cmd_image in ("iexplore.exe", "iexplore"):
+            evidence.append("browser_unparsed:iexplore")
         if image not in BROWSER_NAMES and cmd_image in BROWSER_NAMES:
             evidence.append("browser_cmdline_image_name")
     if is_runtime:

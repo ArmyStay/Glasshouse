@@ -12,7 +12,7 @@ memory sample is a **required submission artifact**.
 
 **THE PLAN — read this before touching anything:**
 
-1. Verify the tested checkout, then test the proposed command-line fix on Cridex.
+1. Verify the tested checkout, then rerun the command-line fix on Cridex.
 2. Inspect process-layer types for failing active and pool-scanned processes.
 3. Run the controlled Windows automation lab: `lab/check.ps1`, then
    `lab/spike.ps1` (positive run), then the negative run (Phase 4).

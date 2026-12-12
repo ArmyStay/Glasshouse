@@ -24,4 +24,4 @@ where = ["plugins"]
 include = ["glasshouse*"]
 
 [tool.setuptools.package-data]
-"glasshouse.parsers" = ["public_suffix_list.dat"]
+"glasshouse.parsers" = ["public_suffix_list.dat", "cve_snapshot.json"]
