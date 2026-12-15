@@ -292,6 +292,29 @@ def test_cmdline_failures_and_pid_filter_polarity(monkeypatch):
     assert sum(d['selected'] for d in plugin._candidate_diagnostics) == 1
 
 
+def test_cmdline_failures_report_every_attempt_not_just_last_error(monkeypatch, caplog):
+    import logging
+    plugin = _plugin({'kernel': 'module', 'scope': 'all', 'dead-processes': False})
+    plugin.context.modules = {'module': SimpleNamespace(symbol_table_name='symbols')}
+    proc = SimpleNamespace(UniqueProcessId=42, InheritedFromUniqueProcessId=0,
+                           ImageFileName=b'chrome.exe', vol=SimpleNamespace(offset=7))
+    monkeypatch.setattr(controlplane.pslist.PsList, 'list_processes', lambda **kw: [proc])
+    monkeypatch.setattr(controlplane.utility, 'array_to_string', lambda value: 'chrome.exe')
+    def fail(context, table, proc):
+        if table == 'symbols':
+            raise RuntimeError('primary failure')
+        raise controlplane.exceptions.SymbolError('_PEB', 'module')
+    monkeypatch.setattr(controlplane.cmdline.CmdLine, 'get_cmdline', fail)
+    monkeypatch.setattr(controlplane.ControlPlane, '_resolve_transports', lambda self, rows: ([], {}))
+    with caplog.at_level(logging.WARNING):
+        list(plugin._candidates())
+    entry = plugin._candidate_diagnostics[0]
+    assert entry['cmdline_error'] == 'symbols:RuntimeError; module:SymbolError'
+    assert 'symbols:RuntimeError' in caplog.text
+    # The fallback SymbolError must not mask the primary failure.
+    assert caplog.text.index('symbols:RuntimeError') < caplog.text.index('module:SymbolError')
+
+
 def test_script_mapping_only_labels_controllers_as_drivers():
     assert controlplane.script_mapping_detail('a.js', 0).startswith('mapped script file:')
     assert controlplane.script_mapping_detail('a.js', 0, role='controller').startswith('driver script:')
