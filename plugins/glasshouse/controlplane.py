@@ -481,6 +481,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         by_pid = {}
         children = {}
         self._proc_meta = {}
+        cmdline_errors = {}
         for proc, alive in rows:
             try:
                 pid = int(proc.UniqueProcessId)
@@ -493,23 +494,30 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 name = "unknown.exe"
                 vollog.warning("Glasshouse PID %d image-name lookup failed (%s)", pid, type(exc).__name__)
             command = ""
-            last_error = None
+            cmdline_attempts = []
             try:
                 symbol_name = self.context.modules[kernel_name].symbol_table_name
-            except Exception:
+            except Exception as exc:
                 symbol_name = None
+                cmdline_attempts.append("symbol-table:%s" % type(exc).__name__)
             tables = () if self.config.get("list-processes", False) else dict.fromkeys(x for x in (symbol_name, kernel_name) if x)
             for table_name in tables:
                 try:
                     command = cmdline.CmdLine.get_cmdline(self.context, table_name, proc) or ""
+                    cmdline_attempts.append("%s:%s" % (table_name, "ok" if command else "empty"))
                     if command:
                         break
                 except Exception as exc:
-                    last_error = exc
+                    cmdline_attempts.append("%s:%s" % (table_name, type(exc).__name__))
+            cmdline_error = None
             if not command and not self.config.get("list-processes", False):
                 self._cmdline_unavailable += 1
-                vollog.warning("Glasshouse PID %d command line unavailable (%s)", pid,
-                               type(last_error).__name__ if last_error else "empty")
+                # Report every attempt in table order.  The fallback table name
+                # raises SymbolError on its own, which previously masked the
+                # primary symbol-table failure behind the last error seen.
+                cmdline_error = "; ".join(cmdline_attempts) or "not-attempted"
+                vollog.warning("Glasshouse PID %d command line unavailable (%s)", pid, cmdline_error)
+            cmdline_errors[id(proc)] = cmdline_error
             try:
                 parent_pid = int(proc.InheritedFromUniqueProcessId)
             except Exception:
@@ -573,7 +581,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 evidence.append("pid_filter_excluded")
             selected = classification.selected and not filtered
             self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
-                                                "evidence": evidence, "selected": selected})
+                                                "evidence": evidence, "selected": selected,
+                                                "cmdline_error": cmdline_errors.get(id(proc))})
             if selected:
                 yield proc, pid, name, command, classification.role, evidence
 
@@ -1113,6 +1122,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         vad_error_bytes = 0
         vad_error_unknown_sizes = 0
         unmapped_bytes = 0
+        reserved_uncommitted = 0
         commit_charge_bytes = 0
         commit_unknown_vads = 0
         while True:
@@ -1156,12 +1166,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             # VAD commit charge is an aggregate, not a page map. Preserve it
             # separately; do not divide scanned bytes by it or infer which
             # individual gaps were committed.
+            vad_charge = None
             if private or self.config.get("include_shared", False):
                 try:
                     charge = int(vad.get_commit_charge()) * 4096
                     if not 0 <= charge <= size:
                         raise ValueError("invalid VAD commit charge")
                     commit_charge_bytes += charge
+                    vad_charge = charge
                 except Exception:
                     commit_unknown_vads += 1
             # Scan only mapped ranges: layer.read(..., pad=True) would
@@ -1185,7 +1197,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 regions.append(Region(seg_start, seg_length, private, path, protection))
                 covered += seg_length
             if covered < size:
-                unmapped_bytes += size - covered
+                gap = size - covered
+                # A zero commit charge proves nothing in the VAD is committed,
+                # so its unmapped gap is reserved-but-uncommitted address space
+                # (e.g. Chromium V8 sandbox reservations): it cannot hold data
+                # and is reported separately, never as unreadable bytes.  Gaps
+                # with a nonzero or unknown charge stay unclassified.
+                if vad_charge == 0:
+                    reserved_uncommitted += gap
+                else:
+                    unmapped_bytes += gap
         if vad_errors:
             vollog.warning(
                 "Glasshouse PID %d skipped VADs for unreadable metadata: count=%d known_bytes=%d unknown_size_count=%d",
@@ -1201,6 +1222,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         stats = scanner.stats
         self._scanner_anchor_budget = scanner.anchor_budget
         stats["bytes_unmapped"] = unmapped_bytes
+        stats["bytes_reserved_uncommitted"] = reserved_uncommitted
         stats["vad_commit_charge_bytes"] = commit_charge_bytes
         stats["vad_commit_unknown_vads"] = commit_unknown_vads
         # Scan-coverage accounting: read failures are already classified by
@@ -1259,8 +1281,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         stats["yara_triage_errors"] = getattr(getattr(self, "_yara", None), "errors", 0)
         if unmapped_bytes:
             vollog.warning(
-                "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap): %d",
+                "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap; excludes reserved-uncommitted): %d",
                 pid, process_name, unmapped_bytes,
+            )
+        if reserved_uncommitted:
+            vollog.info(
+                "Glasshouse PID %d (%s) reserved-but-uncommitted address space (cannot contain data, not counted as unreadable): %d",
+                pid, process_name, reserved_uncommitted,
             )
         if stats.get("anchor_limit_reached"):
             vollog.warning(

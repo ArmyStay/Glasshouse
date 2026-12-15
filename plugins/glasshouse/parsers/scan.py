@@ -123,6 +123,11 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
             )
         for reason, count in (stats.get("bytes_unreadable_by_reason") or {}).items():
             totals["by_reason"][reason] = totals["by_reason"].get(reason, 0) + int(count)
+        reserved = int(stats.get("bytes_reserved_uncommitted", 0) or 0)
+        if reserved:
+            # Reserved-but-uncommitted address space (zero VAD commit charge)
+            # cannot hold data: report it apart from every unreadable bucket.
+            totals["reserved_uncommitted"] = totals.get("reserved_uncommitted", 0) + reserved
     totals["unreadable"] = sum(count for reason, count in totals["by_reason"].items()
                                if reason != "mapping_gap_unknown")
     return totals
@@ -144,10 +149,12 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
                         for name, count in sorted(totals["by_reason"].items())
                         if name != "mapping_gap_unknown") or "no classified unreadable pages"
     gap = totals["by_reason"].get("mapping_gap_unknown", 0)
+    reserved = totals.get("reserved_uncommitted", 0)
     return {
         "detail": (f"scanned {totals['scanned'] / mib:.0f} MiB; "
                    f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"
                    + (f"; {gap / mib:.0f} MiB unclassified mapping gaps (may include reserved space)" if gap else "")
+                   + (f"; {reserved / mib:.0f} MiB reserved but never committed (cannot contain data)" if reserved else "")
                    + (f"; scan truncated in {totals['truncated_regions']} region(s)" if totals.get("truncated_regions") else "")
                    + (f"; {totals['bytes_unscanned_after_anchor_budget'] / mib:.0f} MiB unparsed after the per-parser anchor budget"
                       if totals.get("bytes_unscanned_after_anchor_budget") else "")),
@@ -155,6 +162,7 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
         "anchor_budget_exhausted": bool(totals.get("anchor_budget_exhausted", False)),
         "bytes_unscanned_after_anchor_budget": totals.get("bytes_unscanned_after_anchor_budget", 0),
         "unreadable_bytes": totals["unreadable"],
+        "reserved_uncommitted_bytes": totals.get("reserved_uncommitted", 0),
         "by_reason": dict(totals["by_reason"]),
         "truncated_regions": totals.get("truncated_regions", 0),
         "vad_commit_charge_bytes": sum(int(x.get("vad_commit_charge_bytes", 0)) for x in stats),
