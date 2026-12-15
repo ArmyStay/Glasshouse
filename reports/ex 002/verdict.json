@@ -1,0 +1,37 @@
+﻿{
+    "run":  "run-20261215-192110",
+    "vm":  "Glasshouse-Win11",
+    "completed":  true,
+    "failed_criterion":  null,
+    "error":  null,
+    "expect_negative":  false,
+    "criteria":  {
+                     "windows_info_parsed":  true,
+                     "pslist_rows":  true,
+                     "driver_classified":  true,
+                     "playwright_records_recovered":  false,
+                     "cdp_commands_recovered":  true,
+                     "cookie_read_recovered":  true,
+                     "handle_transport_resolved":  true,
+                     "netscan_listeners_found":  false,
+                     "sequence_finding_emitted":  false,
+                     "negative_control_clean":  null,
+                     "socket_pair_resolved":  false,
+                     "driver_script_resolved":  false
+                 },
+    "note":  "Booleans are derived from this run\u0027s artifacts only. negative_control_clean is set by a -ExpectNegative run; it is null for a driver run.",
+    "coverage":  {
+                     "scanned_bytes":  113557504,
+                     "unreadable_bytes":  0,
+                     "by_reason":  {
+                                       "mapping_gap_unknown":  10503616135168
+                                   },
+                     "vad_commit_charge_bytes":  159547392,
+                     "vad_commit_unknown_vads":  13,
+                     "truncated_regions":  0,
+                     "anchor_budget_exhausted":  false,
+                     "bytes_unscanned_after_anchor_budget":  0,
+                     "cve_snapshot_date":  null,
+                     "cve_snapshot_sha256":  null
+                 }
+}

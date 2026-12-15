@@ -11,7 +11,8 @@ param(
     [int]$HoldSeconds = 180,
     [int]$BrowserDebugPort = 0,
     [string]$CanaryFile = "",
-    [switch]$ExpectNegative
+    [switch]$ExpectNegative,
+    [PSCredential]$GuestCredential
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -65,7 +66,13 @@ $exitCode = 0
 function Invoke-LoggedNative {
     param([string]$FilePath, [string[]]$Arguments, [string]$LogPath)
     Write-Host "> $FilePath $($Arguments -join ' ')"
-    & $FilePath @Arguments 2>&1 | Tee-Object -FilePath $LogPath
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $FilePath @Arguments 2>&1 | Tee-Object -FilePath $LogPath
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     if ($LASTEXITCODE -ne 0) { throw "$FilePath failed with exit code $LASTEXITCODE; see $LogPath" }
 }
 
@@ -103,17 +110,24 @@ try {
     $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
         -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
     $canaryReady = $false
+    # The guest URL is a VirtualBox NAT gateway address, which the host may
+    # not be able to route to itself. Verify the server on loopback instead.
+    $hostCanaryUrl = "http://127.0.0.1:$CanaryPort/"
     for ($i = 0; $i -lt 30; $i++) {
-        try { $null = Invoke-WebRequest -Uri $CanaryUrl -TimeoutSec 2; $canaryReady = $true; break } catch { Start-Sleep -Seconds 1 }
+        try { $null = Invoke-WebRequest -UseBasicParsing -Uri $hostCanaryUrl -TimeoutSec 2; $canaryReady = $true; break } catch { Start-Sleep -Seconds 1 }
     }
     if (-not $canaryReady) { throw "Canary did not become reachable at $CanaryUrl; configure a guest-reachable host URL/firewall rule." }
 
     $currentCriterion = "guest-credentials"
-    $credential = Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName"
+    $credential = if ($GuestCredential) { $GuestCredential } else { Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName" }
     $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential.Password)
     try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
-    $guestUser = if ($credential.UserName.Contains("\")) { $credential.UserName.Split("\")[-1] } else { $credential.UserName }
+    $guestDomain = ""
+    $guestUser = $credential.UserName
+    if ($credential.UserName.Contains("\")) {
+        $guestDomain, $guestUser = $credential.UserName.Split("\", 2)
+    }
     # Keep the guest password off the VBoxManage command line: it would be
     # readable in the host process list for the length of the run.  The temp
     # file is deleted as soon as the guest job ends (see LAB_WINDOWS.md).
@@ -129,12 +143,15 @@ try {
     # exception for exercising the netscan listener correlation.
     $currentCriterion = "guest-agent"
     try {
-    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestUser, $passwordFile, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
-        param($VBox, $VM, $GuestPy, $User, $PasswordFile, $Agent, $Url, $Hold, $Log, $DebugPort)
+    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestDomain, $guestUser, $passwordFile, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
+        param($VBox, $VM, $GuestPy, $Domain, $User, $PasswordFile, $Agent, $Url, $Hold, $Log, $DebugPort)
         $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
         if ($DebugPort -gt 0) { $agentArgs += @("--browser-debug-port", $DebugPort) }
-        $output = & $VBox guestcontrol $VM run --exe $GuestPy --username $User --passwordfile $PasswordFile `
-            --wait-exit --wait-stdout --wait-stderr -- $Agent @agentArgs 2>&1
+        $guestControlArgs = @("guestcontrol", $VM, "run", "--exe", "C:\Windows\System32\cmd.exe", "--username", $User)
+        if ($Domain) { $guestControlArgs += @("--domain", $Domain) }
+        $guestControlArgs += @("--passwordfile", $PasswordFile, "--wait-stdout", "--wait-stderr", "--", "/c", $GuestPy, $Agent)
+        $guestControlArgs += $agentArgs
+        $output = & $VBox @guestControlArgs 2>&1
         $code = $LASTEXITCODE
         $output | Out-File -FilePath $Log -Encoding utf8
         if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
@@ -147,6 +164,10 @@ try {
         throw "VirtualBox VM '$VmName' is not running; no guest process can be captured."
     }
     Invoke-LoggedNative -FilePath $vbox -Arguments @("debugvm", $VmName, "dumpvmcore", "--filename", $corePath) -LogPath (Join-Path $RunDir "dumpvmcore.log")
+    $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
+    if (($vmInfo -join "`n") -match 'VMState="paused"') {
+        Invoke-LoggedNative -FilePath $vbox -Arguments @("controlvm", $VmName, "resume") -LogPath (Join-Path $RunDir "resume.log")
+    }
     $captureIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
 
     $currentCriterion = "agent-completion"
@@ -158,6 +179,14 @@ try {
     if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
     } finally {
         if ($passwordFile -and (Test-Path $passwordFile)) { Remove-Item $passwordFile -Force }
+    }
+
+    if ($canaryPath -and (Test-Path $agentLog)) {
+        $markerLine = @(Get-Content $agentLog | Where-Object { $_ -match '^Canary marker:' }) | Select-Object -First 1
+        if ($markerLine) {
+            $marker = "$markerLine" -replace '^Canary marker:\s*', ''
+            Set-Content -Path $canaryPath -Value $marker -Encoding ascii -NoNewline
+        }
     }
 
     $currentCriterion = "windows.info"

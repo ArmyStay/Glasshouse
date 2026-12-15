@@ -1,0 +1,15 @@
+﻿WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 4 command line unavailable 
+WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 108 command line unavailable 
+WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 2256 command line unavailable 
+WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 5044 command line unavailable 
+WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 3116 command line unavailable 
+WARNING  volatility3.plugins.glasshouse.controlplane: Glasshouse PID 2384 command line unavailable 
+INFO     volatility3.plugins.glasshouse.controlplane: Glasshouse candidate stats: total_processes=94 selected=6 
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+read_error_bytes=0 empty_read_bytes=0 finder_errors=0 parser_errors=0 (large_vads=0)
+INFO     volatility3.plugins.glasshouse.controlplane: Glasshouse stats yara triage: hits=0 errors=0 (triage only)
+INFO     volatility3.plugins.glasshouse.controlplane: Glasshouse stats transports: row_errors=0 (transport_row_errors; 
