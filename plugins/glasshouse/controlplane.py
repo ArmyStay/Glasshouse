@@ -1176,6 +1176,16 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     vad_charge = charge
                 except Exception:
                     commit_unknown_vads += 1
+            mem_commit = None
+            for flag_path in ("u.VadFlags.MemCommit", "u1.VadFlags1.MemCommit"):
+                try:
+                    flag = vad
+                    for attr in flag_path.split("."):
+                        flag = getattr(flag, attr)
+                    mem_commit = int(flag)
+                    break
+                except Exception:
+                    continue
             # Scan only mapped ranges: layer.read(..., pad=True) would
             # zero-fill unmapped and paged-out pages and count them as
             # scanned (huge reserved VADs could waste gigabytes on padding).
@@ -1201,10 +1211,18 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 # A zero commit charge proves nothing in the VAD is committed,
                 # so its unmapped gap is reserved-but-uncommitted address space
                 # (e.g. Chromium V8 sandbox reservations): it cannot hold data
-                # and is reported separately, never as unreadable bytes.  Gaps
-                # with a nonzero or unknown charge stay unclassified.
-                if vad_charge == 0:
+                # and is reported separately, never as unreadable bytes.  With
+                # a nonzero charge, at least size-charge bytes of the VAD are
+                # uncommitted, so that part of the gap is certainly reserve and
+                # only the remainder stays unclassified.  A gap with an unknown
+                # charge is reserved only when the VAD's MemCommit flag is
+                # clear; otherwise it stays unclassified, never assumed zero.
+                if vad_charge == 0 or (vad_charge is None and mem_commit == 0):
                     reserved_uncommitted += gap
+                elif vad_charge:
+                    reserve_part = min(gap, size - vad_charge)
+                    reserved_uncommitted += reserve_part
+                    unmapped_bytes += gap - reserve_part
                 else:
                     unmapped_bytes += gap
         if vad_errors:
@@ -1281,7 +1299,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         stats["yara_triage_errors"] = getattr(getattr(self, "_yara", None), "errors", 0)
         if unmapped_bytes:
             vollog.warning(
-                "Glasshouse PID %d (%s) unreadable bytes (unmapped/paged-out without swap; excludes reserved-uncommitted): %d",
+                "Glasshouse PID %d (%s) unclassified mapping-gap bytes (unmapped/paged-out without swap; may include reserved space): %d",
                 pid, process_name, unmapped_bytes,
             )
         if reserved_uncommitted:

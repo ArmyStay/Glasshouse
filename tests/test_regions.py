@@ -138,14 +138,19 @@ def test_commit_charge_and_missing_charge_are_reported_separately(monkeypatch):
     _hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
     assert stats['vad_commit_charge_bytes'] == 8192
     assert stats['vad_commit_unknown_vads'] == 0
+    # At least size-charge of the VAD is uncommitted: that part of the gap is
+    # certainly reserve; only the charge-sized remainder stays unclassified.
+    assert stats['bytes_reserved_uncommitted'] == 0x10000 - 8192
     cov = coverage_record([stats])
     assert cov['unreadable_bytes'] == 0
-    assert cov['by_reason']['mapping_gap_unknown'] == 0x10000
+    assert cov['by_reason']['mapping_gap_unknown'] == 8192
     assert 'unclassified mapping gaps' in cov['detail']
     # A VAD without a usable commit charge is counted, never assumed zero.
     plugin, proc, _layer = _fake_plugin(monkeypatch, [], [FakeVad(0x1000, 0x10000)])
     _, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
     assert stats['vad_commit_unknown_vads'] == 1
+    assert stats['bytes_unmapped'] == 0x10000
+    assert stats['bytes_reserved_uncommitted'] == 0
 
 
 def test_zero_commit_charge_gaps_are_reserved_not_unreadable(monkeypatch):
@@ -162,6 +167,20 @@ def test_zero_commit_charge_gaps_are_reserved_not_unreadable(monkeypatch):
     assert cov['reserved_uncommitted_bytes'] == 2 * 1024 * 1024 * 1024
     assert cov['by_reason'].get('mapping_gap_unknown', 0) == 0
     assert 'reserved but never committed' in cov['detail']
+
+
+def test_clear_mem_commit_flag_marks_gap_reserved_even_without_charge(monkeypatch):
+    from volatility3.plugins.glasshouse.parsers.scan import coverage_record
+    vad = FakeVad(0x200000, 2 * 1024 * 1024 * 1024)  # reserved, commit charge unreadable
+    vad.u = SimpleNamespace(VadFlags=SimpleNamespace(MemCommit=0))
+    plugin, proc, layer = _fake_plugin(monkeypatch, [], [vad])
+    hits, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
+    assert hits == [] and layer.reads == []
+    assert stats['bytes_unmapped'] == 0
+    assert stats['bytes_reserved_uncommitted'] == 2 * 1024 * 1024 * 1024
+    cov = coverage_record([stats])
+    assert cov['reserved_uncommitted_bytes'] == 2 * 1024 * 1024 * 1024
+    assert cov['by_reason'].get('mapping_gap_unknown', 0) == 0
 
 
 def test_pid_generation_collision_and_parent_lifetimes_are_conservative():
