@@ -50,9 +50,23 @@ if (-not $pythonCommand) {
     }
 }
 
-if (-not (Get-Command VBoxManage.exe -ErrorAction SilentlyContinue)) {
-    $failures.Add("MISSING: VBoxManage.exe is not on PATH (install VirtualBox from virtualbox.org, or add its install folder to PATH).")
+$vboxCommand = Get-Command VBoxManage.exe -ErrorAction SilentlyContinue
+if (-not $vboxCommand) {
+    foreach ($candidate in @(
+        "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe",
+        "C:\Program Files (x86)\Oracle\VirtualBox\VBoxManage.exe"
+    )) {
+        if (Test-Path -LiteralPath $candidate) {
+            $vboxCommand = Get-Item -LiteralPath $candidate
+            break
+        }
+    }
+}
+if (-not $vboxCommand) {
+    $failures.Add("MISSING: VBoxManage.exe was not found (install VirtualBox or pass the executable explicitly).")
 } else {
+    $vboxPath = if ($vboxCommand.Source) { $vboxCommand.Source } else { $vboxCommand.FullName }
+    $env:PATH = (Split-Path -Parent $vboxPath) + ";" + $env:PATH
     Write-Host "OK: VBoxManage.exe found."
 }
 

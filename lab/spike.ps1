@@ -82,18 +82,37 @@ try {
     & $powerShellHost -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "check.ps1") -Python $Python -CanaryPort $CanaryPort -AllowColdSymbols
     if ($LASTEXITCODE -ne 0) { throw "Lab preflight failed." }
     $currentCriterion = "tool-discovery"
-    $vboxCommand = Get-Command VBoxManage.exe -ErrorAction Stop
-    $vbox = $vboxCommand.Source
-    $volCommand = Get-Command $Volatility -ErrorAction SilentlyContinue
-    if (-not $volCommand) {
-        throw "SETUP MISSING: '$Volatility' not found on PATH. Install Volatility 3 (vol.exe) or pass -Volatility <path>."
+    $vboxCommand = Get-Command VBoxManage.exe -ErrorAction SilentlyContinue
+    if (-not $vboxCommand) {
+        foreach ($candidate in @(
+            "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe",
+            "C:\Program Files (x86)\Oracle\VirtualBox\VBoxManage.exe"
+        )) {
+            if (Test-Path -LiteralPath $candidate) {
+                $vboxCommand = Get-Item -LiteralPath $candidate
+                break
+            }
+        }
     }
-    $vol = $volCommand.Source
+    if (-not $vboxCommand) { throw "SETUP MISSING: VBoxManage.exe was not found." }
+    $vbox = if ($vboxCommand.Source) { $vboxCommand.Source } else { $vboxCommand.FullName }
     $pythonCommand = Get-Command $Python -ErrorAction SilentlyContinue
     if (-not $pythonCommand) {
         throw "SETUP MISSING: '$Python' not found on PATH. Install Python or pass -Python <path> (on Windows the 'py' launcher is the usual default)."
     }
     $pythonExe = $pythonCommand.Source
+    $volCommand = Get-Command $Volatility -ErrorAction SilentlyContinue
+    if (-not $volCommand) {
+        $pythonScripts = (& $pythonExe -c "import sysconfig; print(sysconfig.get_path('scripts'))" 2>$null | Out-String).Trim()
+        $volCandidate = Join-Path $pythonScripts "vol.exe"
+        if (Test-Path -LiteralPath $volCandidate) {
+            $volCommand = Get-Item -LiteralPath $volCandidate
+        }
+    }
+    if (-not $volCommand) {
+        throw "SETUP MISSING: '$Volatility' not found on PATH. Install Volatility 3 (vol.exe) or pass -Volatility <path>."
+    }
+    $vol = if ($volCommand.Source) { $volCommand.Source } else { $volCommand.FullName }
     $pluginPath = Join-Path $RepoRoot "plugins"
     $corePath = Join-Path $RunDir "mem.elf"
     $jsonlPath = Join-Path $RunDir "glasshouse.jsonl"
