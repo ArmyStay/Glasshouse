@@ -1,0 +1,16 @@
+{
+  "run": "ex 003",
+  "completed": false,
+  "failed_criterion": "raw-memory-process-and-network-recovery",
+  "capture": "WinPmem GH-EX003.raw",
+  "controller_pid": 7544,
+  "canary_marker": "glasshouse-0b8dff79-62a9-42cc-ad88-5ee163bdcbc9",
+  "criteria": {
+    "windows_info_parsed": true,
+    "pslist_rows": false,
+    "netscan_listeners_found": false,
+    "socket_pair_resolved": false,
+    "driver_classified": false,
+    "canary_match": false
+  }
+}

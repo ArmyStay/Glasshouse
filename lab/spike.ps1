@@ -167,6 +167,12 @@ try {
     $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
     if (($vmInfo -join "`n") -match 'VMState="paused"') {
         Invoke-LoggedNative -FilePath $vbox -Arguments @("controlvm", $VmName, "resume") -LogPath (Join-Path $RunDir "resume.log")
+        Start-Sleep -Seconds 2
+        $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
+        if (($vmInfo -join "`n") -match 'VMState="paused"') {
+            Invoke-LoggedNative -FilePath $vbox -Arguments @("controlvm", $VmName, "savestate") -LogPath (Join-Path $RunDir "savestate.log")
+            Invoke-LoggedNative -FilePath $vbox -Arguments @("startvm", $VmName, "--type", "headless") -LogPath (Join-Path $RunDir "startvm.log")
+        }
     }
     $captureIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
 
