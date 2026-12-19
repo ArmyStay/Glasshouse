@@ -63,6 +63,71 @@ def _jit_expected(role, process_name) -> bool:
     return role == "browser" or image in _JIT_ENGINE_IMAGES
 
 
+def _fetch_netscan_objects(owner):
+    """One netscan pass per run, shared by listener selection and correlation.
+
+    Failure degrades to "network layer skipped, reason recorded" on
+    ``owner._network_layer_skipped``: the run continues and the reason is
+    emitted as its own record.  ``NotImplementedError`` is what XP-era
+    images raise (netscan is not implemented there); a symbol-table
+    failure is recorded separately.  Neither is evidence that no
+    debug-port activity exists.
+    """
+    cached = getattr(owner, "_netscan_cache", None)
+    if cached is not None:
+        return cached
+    kernel_name = owner.config["kernel"]
+    try:
+        table = netscan.NetScan.create_netscan_symbol_table(owner.context, kernel_name, owner.config_path)
+        objects = list(netscan.NetScan.scan(owner.context, kernel_name, table))
+    except NotImplementedError as exc:
+        owner._network_layer_skipped = ("network layer skipped: netscan is not implemented for this image "
+                                        "(NotImplementedError, common on XP-era images); the rest of the run is "
+                                        "unaffected — this is NOT evidence that no debug-port activity exists")
+        vollog.warning("Glasshouse netscan correlation SKIPPED (%s): netscan is not implemented for this image (XP-era). Network correlation was NOT attempted — this is NOT evidence that no debug-port activity exists.",
+                       type(exc).__name__)
+        objects = []
+    except Exception as exc:
+        owner._network_layer_skipped = ("network layer skipped: the netscan symbol table could not be built "
+                                        "for this image (%s)" % type(exc).__name__)
+        vollog.warning("Glasshouse netscan correlation SKIPPED (%s): the netscan symbol table could not be built for this image. Network correlation was NOT attempted — this is NOT evidence that no debug-port activity exists.",
+                       type(exc).__name__)
+        objects = []
+    owner._netscan_cache = objects
+    return objects
+
+
+def loopback_listener_pids(netscan_rows) -> set:
+    """Owner PIDs of loopback-bound listening sockets (default-scope rule 5).
+
+    A debug transport almost always listens on 127.0.0.1; the owner of such a
+    listener is in scope even when its command line says nothing (tools can
+    turn CDP on inside a running browser at runtime).  Bare ``_TCP_LISTENER``
+    objects have no ``State`` member and their ``get_local_address()`` raises
+    (no ``AddrInfo``), so ``dual_stack_sockets()`` is preferred and every read
+    is defensive: one malformed object must not hide the rest.
+    """
+    pids = set()
+    for obj in netscan_rows or ():
+        try:
+            state = getattr(getattr(obj, "State", None), "description", "") or ""
+            if state and "LISTEN" not in state.upper():
+                continue
+            addresses = []
+            try:
+                addresses = [addr for _family, addr, _remote in obj.dual_stack_sockets()]
+            except Exception:
+                try:
+                    addresses = [obj.get_local_address()]
+                except Exception:
+                    addresses = []
+            if any(_is_loopback(addr) for addr in addresses):
+                pids.add(int(obj.get_owner_pid()))
+        except Exception:
+            continue
+    return pids
+
+
 def _trusted_transport_pairs(matches) -> set:
     """Process pairs whose debug pipe a two-sided handle match proved.
 
@@ -442,28 +507,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         # remnants; when only ghosts collide, suppress all rather than join
         # unrelated process, handle and socket evidence.
         self._candidate_total = len(rows)
-        if self.config.get("list-processes", False):
-            self._proc_meta = {}
-            self._transport_matches, self._transport_names = [], {}
-            for proc, alive in rows:
-                try:
-                    pid = int(proc.UniqueProcessId)
-                    name = utility.array_to_string(proc.ImageFileName).lower()
-                except Exception:
-                    continue
-                classification = classify_process(name, "", scope)
-                evidence = list(classification.evidence) + ["cmdline_not_attempted_listing_only", "active_process_list_only"]
-                if not alive:
-                    evidence.append("not_in_active_process_list")
-                filtered = bool(pid_filter(proc))
-                if filtered:
-                    evidence.append("pid_filter_excluded")
-                selected = classification.selected and not filtered
-                self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
-                                                    "evidence": evidence, "selected": selected})
-                if selected:
-                    yield proc, pid, name, "", classification.role, evidence
-            return
+        # --list-processes flows through the same wiring below (its cmdline
+        # and handle reads are skipped via the tables/transport guards), so
+        # the listing shows exactly the selection the scan would use,
+        # including parent/child rules and per-PID include/exclude reasons.
         original_rows = rows
         rows = _unique_process_generations(rows)
         retained = {id(proc) for proc, _alive in rows}
@@ -564,24 +611,46 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 self._transport_walk_rows(process_rows, by_pid, children, scope))
         self._transport_matches = handle_matches
         self._transport_names = {pid: row[2] for pid, row in by_pid.items()}
+        # Default-scope rule 5: owners of loopback listeners are in scope when
+        # netscan is available.  One shared netscan pass feeds both this
+        # selection and the later correlation rows.
+        listener_pids = set()
+        if not self.config.get("list-processes", False) and not self.config.get("skip-net", False):
+            try:
+                listener_pids = loopback_listener_pids(_fetch_netscan_objects(self))
+            except Exception as exc:
+                vollog.warning("Glasshouse loopback-listener selection skipped (%s); other selection rules unaffected",
+                               type(exc).__name__)
         for proc, pid, name, command, parent_pid in process_rows:
-            filtered = bool(pid_filter(proc))
+            filter_error = None
+            try:
+                filtered = bool(pid_filter(proc))
+            except Exception as exc:
+                # The pid filter dereferences the process object itself; a
+                # partial EPROCESS must not abort the whole selection.
+                filtered = False
+                filter_error = type(exc).__name__
             parent = by_pid.get(parent_pid)
             parent_name, parent_command = (parent[2], parent[3]) if parent else (None, "")
             child_signals = derive_child_signals(children.get(pid, []))
             classification = classify_process(name, command, scope, parent_name, parent_command,
                                               child_signals=child_signals,
-                                              kernel_signals=kernel_signals.get(pid, []))
+                                              kernel_signals=kernel_signals.get(pid, []),
+                                              loopback_listener=pid in listener_pids)
             evidence = list(classification.evidence)
             if self.config.get("list-processes", False):
                 evidence.append("cmdline_not_attempted_listing_only")
+                evidence.append("active_process_list_only")
             if pid in psscan_only_pids:
                 evidence.append("not_in_active_process_list")
+            if filter_error:
+                evidence.append("pid_filter_error:" + filter_error)
             if filtered:
                 evidence.append("pid_filter_excluded")
             selected = classification.selected and not filtered
             self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
                                                 "evidence": evidence, "selected": selected,
+                                                "reason": classification.reason,
                                                 "cmdline_error": cmdline_errors.get(id(proc))})
             if selected:
                 yield proc, pid, name, command, classification.role, evidence
@@ -597,13 +666,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         but no command-line flag (and Chrome 136+ ignores the flag for the
         default profile anyway).
         """
-        kernel_name = self.config["kernel"]
-        try:
-            table = netscan.NetScan.create_netscan_symbol_table(self.context, kernel_name, self.config_path)
-            objects = list(netscan.NetScan.scan(self.context, kernel_name, table))
-        except Exception as exc:
-            vollog.warning("Glasshouse netscan correlation SKIPPED (%s): the netscan symbol table could not be built for this image. Network correlation was NOT attempted — this is NOT evidence that no debug-port activity exists.",
-                           type(exc).__name__)
+        objects = _fetch_netscan_objects(self)
+        if getattr(self, "_network_layer_skipped", None):
             return []
 
         expected_ports = set()
@@ -1399,13 +1463,17 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     all_records.append({"pid": item["pid"], "process": item["name"], "role": item["role"],
                         "role_evidence": item["evidence"], "selected": item["selected"], "time": None,
                         "framework": "glasshouse", "source": "candidate-selection", "action": "process",
-                        "method": "process.classification", "target": "", "detail": "selected=" + str(item["selected"]).lower(),
+                        "method": "process.classification", "target": "",
+                        "detail": "selected=" + str(item["selected"]).lower()
+                                  + ("; " + item["reason"] if item.get("reason") else ""),
                         "risk": "info", "flags": [], "count": 1, "offset": None, "confidence": 1.0})
                 if not candidates:
                     scope = self.config.get("scope", "auto")
                     total = getattr(self, "_candidate_total", len(diagnostics))
                     tally = Counter(reason for item in diagnostics if not item["selected"] for reason in (item["evidence"] or ["no_evidence"]))
-                    vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=0 reasons=%s", scope, total, dict(tally))
+                    reason_tally = Counter(item.get("reason") or "no_evidence" for item in diagnostics if not item["selected"])
+                    vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=0 reasons=%s exclusion_reasons=%s",
+                                   scope, total, dict(tally), dict(reason_tally))
                     all_records.append({"pid": 0, "process": "(candidate selection)", "role": "coverage", "role_evidence": [],
                         "time": None, "framework": "glasshouse", "source": "candidate-selection", "action": "no_candidates",
                         "method": "candidate_selection.empty", "target": "", "detail": f"scope={scope}; total_processes={total}",
@@ -1429,10 +1497,12 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if not candidates:
                 rejected = [item for item in diagnostics if not item["selected"]]
                 tally = Counter(reason for item in rejected for reason in (item["evidence"] or ["no_evidence"]))
+                reason_tally = Counter(item.get("reason") or "no_evidence" for item in rejected)
                 scope = self.config.get("scope", "auto")
                 total = getattr(self, "_candidate_total", len(diagnostics))
                 missing = getattr(self, "_cmdline_unavailable", 0)
-                vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=%d reasons=%s", scope, total, missing, dict(tally))
+                vollog.warning("Glasshouse no candidates: scope=%s total_processes=%d cmdline_unavailable=%d reasons=%s exclusion_reasons=%s",
+                               scope, total, missing, dict(tally), dict(reason_tally))
                 all_records.append({"pid": 0, "process": "(candidate selection)", "role": "coverage", "role_evidence": [],
                     "time": None, "framework": "glasshouse", "source": "candidate-selection", "action": "no_candidates",
                     "method": "candidate_selection.empty", "target": "", "risk": "info", "flags": ["scan_incomplete"],
@@ -1594,6 +1664,25 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                                                 errors=transport_errors,
                                                 walk_partial=bool(getattr(self, "_handle_walk_budget_expired", False))):
                 all_records.append(record)
+            if not self.config.get("skip-net", False):
+                # Resolve the network layer up front (cached across the
+                # loopback-selection probe and the correlation pass), so a
+                # skipped network layer is recorded even when the scan finds
+                # nothing else.
+                _fetch_netscan_objects(self)
+            if not self.config.get("skip-net", False) and getattr(self, "_network_layer_skipped", None):
+                # Network layer skipped, reason recorded: XP-era images raise
+                # NotImplementedError from netscan; symbol-table mismatches
+                # fail differently.  Either way the run continues and the row
+                # makes the gap explicit instead of silent.
+                all_records.append({"pid": 0, "process": "(network layer)", "role": "coverage",
+                    "role_evidence": ["netscan_unavailable"], "time": None,
+                    "framework": "glasshouse", "action": "network_layer_skipped",
+                    "method": "netscan.skipped", "target": "",
+                    "detail": self._network_layer_skipped, "risk": Risk.INFO.value,
+                    "flags": ["network_layer_skipped", "scan_incomplete"], "count": 1, "offset": None,
+                    "session": "", "message_id": None, "source": "netscan", "confidence": 1.0,
+                    "corroboration": []})
             if candidates and not self.config.get("skip-net", False):
                 for pid, name, action in self._network_actions(browser_pids, process_info):
                     all_records.append({"pid": pid, "process": name, "role": "network", "role_evidence": ["netscan_debug_port_match"], "time": None,

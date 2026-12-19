@@ -14,7 +14,7 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP SP3 Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The empty default-scope run was attributed to missing Internet Explorer classification and failed command-line lookup; the fix has not been rerun on that image. The image and raw output are not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
+> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP SP3 Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The empty default-scope run's cause was not established on that image; the selection gate is now fixed (browser parents/children, truncated and legacy browser images, and loopback-listener owners in scope; per-PID include/exclude reasons recorded) and fixture-verified against the real run's process listings in `reports/exp 1/`, but has **not** been rerun on a real image. The image is not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
 
 ## The problem
 

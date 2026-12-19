@@ -48,6 +48,20 @@ def _names_consistent(kernel_name: str, cmd_name: str) -> bool:
     return cmd_name.startswith(kernel_name) or kernel_name.startswith(cmd_name)
 
 
+def is_browser_image(image: str) -> bool:
+    """Known browser image, tolerating the 15-byte EPROCESS name truncation.
+
+    ``ImageFileName`` is cut at 15 bytes (``msedgewebview2.exe`` arrives as
+    ``msedgewebview2``), so a long enough prefix of a known browser name is
+    the same image.  Short names must match exactly to avoid over-matching.
+    """
+    if not image:
+        return False
+    if image in BROWSER_NAMES:
+        return True
+    return len(image) >= 10 and any(entry.startswith(image) for entry in BROWSER_NAMES)
+
+
 def derive_child_signals(children: "Iterable[Tuple[str, str]]") -> List[str]:
     """Evidence signals from spawned children of a process.
 
@@ -59,7 +73,7 @@ def derive_child_signals(children: "Iterable[Tuple[str, str]]") -> List[str]:
     for name, command in children:
         child_image = image_from_command(command) or (name or "").lower().rsplit("\\", 1)[-1]
         child_command = (command or "").lower()
-        if child_image in BROWSER_NAMES:
+        if is_browser_image(child_image):
             if "--remote-debugging-port" in child_command or "--remote-debugging-pipe" in child_command:
                 signals.append("child_browser_debug_transport")
             else:
@@ -78,6 +92,7 @@ class ProcessClassification:
     role: str
     selected: bool
     evidence: List[str]
+    reason: Optional[str] = None
 
 
 def _markers(command: str) -> List[str]:
@@ -102,6 +117,7 @@ def classify_process(
     parent_command: str = "",
     child_signals: Optional[List[str]] = None,
     kernel_signals: Optional[List[str]] = None,
+    loopback_listener: bool = False,
 ) -> ProcessClassification:
     """Return a transparent coarse role, selection, and parent/child evidence.
 
@@ -117,7 +133,7 @@ def classify_process(
     parent_image = (parent_name or "").lower().rsplit("\\", 1)[-1]
     lower = (command or "").lower()
     evidence: List[str] = []
-    is_browser = image in BROWSER_NAMES or cmd_image in BROWSER_NAMES
+    is_browser = is_browser_image(image) or is_browser_image(cmd_image)
     is_firefox = image == "firefox.exe" or cmd_image == "firefox.exe"
     is_runtime = image in RUNTIME_NAMES or cmd_image in RUNTIME_NAMES
     if is_browser:
@@ -159,7 +175,7 @@ def classify_process(
     markers = _markers(lower)
     evidence.extend("commandline_marker:" + marker for marker in markers)
 
-    parent_is_browser = parent_image in BROWSER_NAMES
+    parent_is_browser = is_browser_image(parent_image)
     parent_is_runtime = parent_image in RUNTIME_NAMES
     parent_markers = _markers(parent_command)
     if parent_is_browser:
@@ -196,14 +212,42 @@ def classify_process(
     # Browser children launched by a marked runtime are explicitly selected;
     # their role remains browser, preserving the relationship in evidence.
     parent_runtime_controller = is_browser and parent_is_runtime and bool(parent_markers)
+    parent_of_browser = "child_is_browser" in child_signals
+    reason = None
     if scope == "all":
         selected = True
+        reason = "include: scope=all"
     elif scope == "browsers":
         selected = role == "browser"
+        reason = ("include: browser_image" if selected
+                  else "excluded: not a known browser image (scope=browsers)")
     elif scope == "controllers":
         selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected or kernel_selected)) or parent_runtime_controller
+        reason = ("include: controller_scope_match" if selected
+                  else "excluded: no controller or driver-chain evidence (scope=controllers)")
     else:
-        selected = role in ("browser", "controller", "uncertain") and bool(
-            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected or kernel_selected
-        )
-    return ProcessClassification(role, selected, evidence)
+        # Default scope, in order: known browser images; a debug-transport
+        # command line; children of a browser; parents of a browser; loopback
+        # listener owners.  A browser image alone is always in scope, and its
+        # parents and children come with it: the driver chain must never be
+        # silently dropped (the empty default-scope run on the real image did
+        # exactly that).  The reason names the first matching rule so every
+        # included or excluded process is self-explaining.
+        if role == "browser":
+            reason = "include: browser_image"
+        elif has_debug_arg:
+            reason = "include: debug_transport_command_line"
+        elif parent_is_browser:
+            reason = "include: child_of_browser"
+        elif parent_of_browser:
+            reason = "include: parent_of_browser"
+        elif loopback_listener:
+            reason = "include: loopback_listener_owner"
+        elif markers or parent_runtime_controller or child_selected or kernel_selected:
+            reason = "include: controller_or_kernel_evidence"
+        else:
+            reason = ("excluded: not a known browser image; no debug-transport command line; "
+                      "not a child of a browser; not a parent of a browser; "
+                      "not a loopback listener owner; no controller or kernel evidence")
+        selected = reason.startswith("include:")
+    return ProcessClassification(role, selected, evidence, reason)

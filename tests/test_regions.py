@@ -115,12 +115,18 @@ def test_child_signals_select_an_unlabelled_runtime_as_controller():
     assert "child_browser_debug_transport" in result.evidence
 
 
-def test_child_signals_do_not_select_shells_that_merely_launch_browsers():
+def test_child_signals_include_browsers_parents_in_scope_but_do_not_attribute_them():
+    # Default-scope rule (3b): a browser's parents are in scope, so the driver
+    # chain is never silently dropped.  child_is_browser is still weak
+    # ATTRIBUTION evidence: explorer.exe is scanned but is not called a
+    # controller/driver, and its evidence is unchanged.
     signals = derive_child_signals([("chrome.exe", "chrome.exe")])
     assert signals == ["child_is_browser"]
     from glasshouse.parsers.attribution import classify_process
     result = classify_process("explorer.exe", "explorer.exe", "auto", child_signals=signals)
-    assert not result.selected
+    assert result.selected and result.reason == "include: parent_of_browser"
+    assert result.role == "uncertain"
+    assert result.evidence == ["child_is_browser", "no_role_evidence"]
 
 
 def test_image_from_command_recovers_argv0_and_basenames():

@@ -1,12 +1,12 @@
 # Reported real-memory validation
 
-**Status:** The following results were reported by the user. The images and raw output are not included in this checkout and have not been independently reproduced here.
+**Status:** The following results were reported by the user. The images are not included in this checkout (raw listings from the user's runs are committed under `reports/`) and have not been independently reproduced here.
 
 ## First Windows image run: Cridex
 
 A reported run used the 512 MB Windows XP SP3 32-bit Cridex image with Volatility 3 2.28.2. The image is not a purpose-built browser-automation sample. `windows.info`, `windows.pslist`, and standalone `windows.cmdline` worked; `windows.info` also reported a missing VMEM metadata warning.
 
-Glasshouse registered and ran. A `--scope all --stats` run scanned some process memory (for example, about 6.6 MB for explorer.exe), while some process-layer attempts failed with `TypeError`. Command-line lookups reported `SymbolError`. The plugin now passes the kernel symbol-table name instead of the kernel module name; this change has a synthetic regression test but has **not yet been retested on Cridex**. XP `netscan` correlation was skipped after `NotImplementedError`. An earlier default-scope run produced an empty JSONL file; its cause has not been established. No browser-automation artifacts were demonstrated.
+Glasshouse registered and ran. A `--scope all --stats` run scanned some process memory (for example, about 6.6 MB for explorer.exe), while some process-layer attempts failed with `TypeError`. Command-line lookups reported `SymbolError`. The plugin now passes the kernel symbol-table name instead of the kernel module name; this change has a synthetic regression test but has **not yet been retested on Cridex**. XP `netscan` correlation was skipped after `NotImplementedError`. An earlier default-scope run produced an empty JSONL file. The selection gate behind that failure is now fixed (browser parents/children, truncated and legacy browser images, and loopback-listener owners in default scope; per-PID include/exclude reasons recorded) and fixture-verified against the real run's process listings (`reports/exp 1/`), but the fix has **not** been rerun on any image. No browser-automation artifacts were demonstrated.
 
 The reported environment passed 173 synthetic tests; its exact repository revision was not established. These results do not establish end-to-end Windows validation. Next, rerun the command-line fix and use the new failure diagnostics (process source and parent layer/type) to inspect failing active and pool-scanned process objects before changing layer handling. A controlled modern Windows browser-automation image is still needed.
 
