@@ -338,3 +338,47 @@ def test_cve_context_emits_version_context_and_snapshot_hash(monkeypatch, tmp_pa
     assert record['time_source'] == 'image_capture'
     assert record['cve_context']['comparisons'][0]['version_predates_release_with_fix']
     assert 'context_only_not_exploitation' in record['flags']
+
+
+def test_captured_pslist_selects_browser_and_parent_in_scan_and_listing(monkeypatch):
+    """Exercise the real adapter selection with recorded Windows PIDs/times."""
+    from datetime import datetime
+    capture = (ROOT / 'reports' / 'exp 1' / 'pslist.txt').read_text(encoding='utf-16')
+    procs = []
+    for line in capture.splitlines():
+        fields = line.split('\t')
+        if len(fields) < 10 or not fields[0].isdigit() or not fields[1].isdigit():
+            continue
+        try:
+            created = datetime.fromisoformat(fields[8].replace(' UTC', '+00:00'))
+        except ValueError:
+            continue
+        procs.append(SimpleNamespace(UniqueProcessId=int(fields[0]),
+            InheritedFromUniqueProcessId=int(fields[1]), ImageFileName=fields[2].encode(),
+            vol=SimpleNamespace(offset=int(fields[3], 16)),
+            get_create_time=lambda created=created: created))
+    monkeypatch.setattr(controlplane.pslist.PsList, 'list_processes', lambda **kw: procs)
+    monkeypatch.setattr(controlplane.pslist.PsList, 'create_pid_filter', lambda *a: lambda p: False)
+    monkeypatch.setattr(controlplane.utility, 'array_to_string', lambda value: value.decode())
+    monkeypatch.setattr(controlplane.cmdline.CmdLine, 'get_cmdline', lambda *a: '')
+    monkeypatch.setattr(controlplane.ControlPlane, '_resolve_transports', lambda self, rows: ([], {}))
+    for listing in (False, True):
+        plugin = _plugin({'kernel': 'module', 'scope': 'auto', 'dead-processes': False,
+                          'list-processes': listing})
+        plugin.context.modules = {'module': SimpleNamespace(symbol_table_name='symbols')}
+        selected = {row[1] for row in plugin._candidates()}
+        assert {3960, 10020} <= selected
+        parent = next(item for item in plugin._candidate_diagnostics if item['pid'] == 3960)
+        assert parent['selected'] and 'child_is_browser' in parent['evidence']
+
+
+def test_xp_netscan_not_implemented_is_skipped_and_logged(monkeypatch, caplog):
+    import logging
+    plugin = _plugin({'kernel': 'module'})
+    plugin.config_path = 'test'
+    def unsupported(*args):
+        raise NotImplementedError('XP')
+    monkeypatch.setattr(controlplane.netscan.NetScan, 'create_netscan_symbol_table', unsupported)
+    with caplog.at_level(logging.WARNING):
+        assert plugin._network_actions({}, {}) == []
+    assert 'SKIPPED (NotImplementedError)' in caplog.text

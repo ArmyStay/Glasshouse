@@ -174,9 +174,8 @@ def classify_process(
     kernel_signals = list(kernel_signals or ())
     evidence.extend(kernel_signals)
     kernel_selected = bool(kernel_signals)
-    # "child_is_browser" alone is weak (shells launch browsers too); a debug
-    # transport or controller marker in a child is strong, and a runtime
-    # spawning anything browser-shaped is still worth scanning.
+    # A browser child is enough for auto-scope inclusion, not for assigning a
+    # controller role.  Stronger signals remain relevant to other scopes.
     strong_child_signals = [signal for signal in child_signals if signal != "child_is_browser"]
     child_selected = bool(strong_child_signals) or (is_runtime and bool(child_signals))
 
@@ -204,6 +203,6 @@ def classify_process(
         selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected or kernel_selected)) or parent_runtime_controller
     else:
         selected = role in ("browser", "controller", "uncertain") and bool(
-            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected or kernel_selected
+            markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected or "child_is_browser" in child_signals or kernel_selected
         )
     return ProcessClassification(role, selected, evidence)
