@@ -445,13 +445,45 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         if self.config.get("list-processes", False):
             self._proc_meta = {}
             self._transport_matches, self._transport_names = [], {}
+            # Listing deliberately skips command lines and handles, but can
+            # still report lifetime-verified parent/child image relationships.
+            listing = {}
+            for proc, _alive in rows:
+                try:
+                    pid = int(proc.UniqueProcessId)
+                    name = utility.array_to_string(proc.ImageFileName).lower()
+                except Exception:
+                    continue
+                try:
+                    parent_pid = int(proc.InheritedFromUniqueProcessId)
+                except Exception:
+                    parent_pid = None
+                try:
+                    created = proc.get_create_time().timestamp() * 1000.0
+                except Exception:
+                    created = None
+                listing[pid] = (proc, name, parent_pid, created)
+            listing_children = {}
+            listing_parents = {}
+            for pid, (proc, name, parent_pid, created) in listing.items():
+                parent = listing.get(parent_pid)
+                if not parent or parent_pid == pid:
+                    continue
+                try:
+                    parent_exit = parent[0].get_exit_time().timestamp() * 1000.0
+                except Exception:
+                    parent_exit = None
+                if _valid_parent_lifetime(parent[3], created, parent_exit):
+                    listing_parents[pid] = parent[1]
+                    listing_children.setdefault(parent_pid, []).append((name, ""))
             for proc, alive in rows:
                 try:
                     pid = int(proc.UniqueProcessId)
                     name = utility.array_to_string(proc.ImageFileName).lower()
                 except Exception:
                     continue
-                classification = classify_process(name, "", scope)
+                classification = classify_process(name, "", scope, parent_name=listing_parents.get(pid),
+                                                  child_signals=derive_child_signals(listing_children.get(pid, [])))
                 evidence = list(classification.evidence) + ["cmdline_not_attempted_listing_only", "active_process_list_only"]
                 if not alive:
                     evidence.append("not_in_active_process_list")
@@ -459,6 +491,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 if filtered:
                     evidence.append("pid_filter_excluded")
                 selected = classification.selected and not filtered
+                if not classification.selected:
+                    evidence.append("scope_no_matching_signal")
                 self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
                                                     "evidence": evidence, "selected": selected})
                 if selected:
@@ -580,6 +614,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             if filtered:
                 evidence.append("pid_filter_excluded")
             selected = classification.selected and not filtered
+            if not classification.selected:
+                evidence.append("scope_no_matching_signal")
             self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
                                                 "evidence": evidence, "selected": selected,
                                                 "cmdline_error": cmdline_errors.get(id(proc))})
@@ -1104,7 +1140,13 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         break
             except Exception:
                 probe = probe or []
-            vad_iter = iter(vad_root.traverse()) if probe else vad_iter
+            if probe:
+                try:
+                    vad_iter = iter(vad_root.traverse())
+                except Exception as exc:
+                    vollog.warning("Glasshouse PID %d scan skipped: VAD traversal restart failed (%s); unreadable_bytes=unknown",
+                                   pid, type(exc).__name__)
+                    return [], {}
             if probe and min(probe) >= user_space_limit:
                 vollog.warning("Glasshouse PID %d (%s) skipped: pool-scanned process VADs are outside user space "
                                "(likely DirectoryTableBase reuse); not scanned and not treated as absence of evidence",
