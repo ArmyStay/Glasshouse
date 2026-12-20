@@ -9,6 +9,11 @@ venv/
 *.vmem
 *.jsonl
 results/
+reports/exp 004/*.txt
+reports/exp 004/*.exe
+reports/exp 004/vol-cache/
+reports/ex 003/*.raw
+
 
 *.egg-info/
 build/

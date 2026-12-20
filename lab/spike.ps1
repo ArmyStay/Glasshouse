@@ -12,7 +12,8 @@ param(
     [int]$BrowserDebugPort = 0,
     [string]$CanaryFile = "",
     [switch]$ExpectNegative,
-    [PSCredential]$GuestCredential
+    [PSCredential]$GuestCredential,
+    [switch]$ManualAgent
 )
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -126,57 +127,85 @@ try {
     }
     $currentCriterion = "canary-server"
     $canaryScript = Join-Path $RepoRoot "demo\canary_server.py"
-    $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
-        -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
+    $hostCanaryUrl = "http://127.0.0.1:$CanaryPort/"
+    $reuseCanary = $false
+    try {
+        $existingCanary = Invoke-WebRequest -UseBasicParsing -Uri $hostCanaryUrl -TimeoutSec 2
+        $reuseCanary = ($existingCanary.StatusCode -eq 200 -and
+            $existingCanary.Content -match '<title>Glasshouse Local Canary</title>' -and
+            $existingCanary.Content -match 'id="note"' -and $existingCanary.Content -match 'id="update"')
+    } catch { }
+    if ($reuseCanary) {
+        Write-Host "Reusing the existing Glasshouse canary server on port $CanaryPort."
+    } else {
+        $canaryProcess = Start-Process -FilePath $pythonExe -ArgumentList "`"$canaryScript`" --host 0.0.0.0 --port $CanaryPort" `
+            -WorkingDirectory $RepoRoot -PassThru -RedirectStandardOutput $canaryStdout -RedirectStandardError $canaryStderr
+    }
     $canaryReady = $false
     # The guest URL is a VirtualBox NAT gateway address, which the host may
     # not be able to route to itself. Verify the server on loopback instead.
-    $hostCanaryUrl = "http://127.0.0.1:$CanaryPort/"
     for ($i = 0; $i -lt 30; $i++) {
-        try { $null = Invoke-WebRequest -UseBasicParsing -Uri $hostCanaryUrl -TimeoutSec 2; $canaryReady = $true; break } catch { Start-Sleep -Seconds 1 }
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri $hostCanaryUrl -TimeoutSec 2
+            if ($response.StatusCode -eq 200 -and $response.Content -match '<title>Glasshouse Local Canary</title>' -and
+                $response.Content -match 'id="note"' -and $response.Content -match 'id="update"') {
+                $canaryReady = $true
+                break
+            }
+        } catch { }
+        Start-Sleep -Seconds 1
     }
     if (-not $canaryReady) { throw "Canary did not become reachable at $CanaryUrl; configure a guest-reachable host URL/firewall rule." }
 
-    $currentCriterion = "guest-credentials"
-    $credential = if ($GuestCredential) { $GuestCredential } else { Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName" }
-    $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential.Password)
-    try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
-    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
-    $guestDomain = ""
-    $guestUser = $credential.UserName
-    if ($credential.UserName.Contains("\")) {
-        $guestDomain, $guestUser = $credential.UserName.Split("\", 2)
-    }
-    # Keep the guest password off the VBoxManage command line: it would be
-    # readable in the host process list for the length of the run.  The temp
-    # file is deleted as soon as the guest job ends (see LAB_WINDOWS.md).
-    $passwordFile = Join-Path ([System.IO.Path]::GetTempPath()) ("glasshouse-guest-" + [Guid]::NewGuid().ToString("N") + ".tmp")
-    Set-Content -Path $passwordFile -Value $guestPassword -NoNewline
-    $guestAgent = "$GuestRepoPath\demo\agent_session.py"
+    if ($ManualAgent) {
+        $currentCriterion = "manual-agent"
+        Write-Host "MANUAL AGENT MODE"
+        Write-Host "On the guest, launch:"
+        Write-Host "& `"$GuestPython`" `"$GuestRepoPath\demo\agent_session.py`" --wait-for-enter"
+        if ($BrowserDebugPort -gt 0) {
+            Write-Host "    --browser-debug-port $BrowserDebugPort"
+        }
+        Write-Host "    --url `"$CanaryUrl`""
+        $manualMarker = (Read-Host "Paste the Canary marker printed by the guest agent").Trim()
+        if (-not $manualMarker) { throw "A Canary marker is required in manual-agent mode." }
+        if ($canaryPath) { Set-Content -Path $canaryPath -Value $manualMarker -Encoding ascii -NoNewline }
+        $manualControllerPid = (Read-Host "Paste the Controller PID printed by the guest agent (or press Enter)").Trim()
+        $manualLogLines = @("Canary marker: $manualMarker")
+        if ($manualControllerPid) { $manualLogLines += "Controller PID: $manualControllerPid" }
+        $manualLogLines | Set-Content -Path $agentLog -Encoding utf8
+        Read-Host "When the guest agent says Capture now, press Enter on this host to dump memory"
+    } else {
+        $currentCriterion = "guest-credentials"
+        $credential = if ($GuestCredential) { $GuestCredential } else { Get-Credential -Message "Credentials for VBox Guest Additions to run the demo inside $VmName" }
+        $passwordPtr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($credential.Password)
+        try { $guestPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPtr) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($passwordPtr) }
+        $guestDomain = ""
+        $guestUser = $credential.UserName
+        if ($credential.UserName.Contains("\")) {
+            $guestDomain, $guestUser = $credential.UserName.Split("\", 2)
+        }
+        $passwordFile = Join-Path ([System.IO.Path]::GetTempPath()) ("glasshouse-guest-" + [Guid]::NewGuid().ToString("N") + ".tmp")
+        Set-Content -Path $passwordFile -Value $guestPassword -NoNewline
+        $guestAgent = "$GuestRepoPath\demo\agent_session.py"
 
-    # Run inside the Windows guest so the driver/browser are actually present
-    # in the VM dump.  The agent command line is deliberately UNLABELLED: no
-    # planted marker and no debugging flags.  A successful run must therefore
-    # prove selection through process relationships and recovered protocol
-    # evidence, not through a tagged argv.  -BrowserDebugPort is an opt-in
-    # exception for exercising the netscan listener correlation.
-    $currentCriterion = "guest-agent"
-    try {
-    $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestDomain, $guestUser, $passwordFile, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
-        param($VBox, $VM, $GuestPy, $Domain, $User, $PasswordFile, $Agent, $Url, $Hold, $Log, $DebugPort)
-        $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
-        if ($DebugPort -gt 0) { $agentArgs += @("--browser-debug-port", $DebugPort) }
-        $guestControlArgs = @("guestcontrol", $VM, "run", "--exe", "C:\Windows\System32\cmd.exe", "--username", $User)
-        if ($Domain) { $guestControlArgs += @("--domain", $Domain) }
-        $guestControlArgs += @("--passwordfile", $PasswordFile, "--wait-stdout", "--wait-stderr", "--", "/c", $GuestPy, $Agent)
-        $guestControlArgs += $agentArgs
-        $output = & $VBox @guestControlArgs 2>&1
-        $code = $LASTEXITCODE
-        $output | Out-File -FilePath $Log -Encoding utf8
-        if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
+        $currentCriterion = "guest-agent"
+        $agentJob = Start-Job -ArgumentList @($vbox, $VmName, $guestPython, $guestDomain, $guestUser, $passwordFile, $guestAgent, $CanaryUrl, $HoldSeconds, $agentLog, $BrowserDebugPort) -ScriptBlock {
+            param($VBox, $VM, $GuestPy, $Domain, $User, $PasswordFile, $Agent, $Url, $Hold, $Log, $DebugPort)
+            $agentArgs = @("--url", $Url, "--hold-seconds", $Hold)
+            if ($DebugPort -gt 0) { $agentArgs += @("--browser-debug-port", $DebugPort) }
+            $guestControlArgs = @("guestcontrol", $VM, "run", "--exe", "C:\Windows\System32\cmd.exe", "--username", $User)
+            if ($Domain) { $guestControlArgs += @("--domain", $Domain) }
+            $guestControlArgs += @("--passwordfile", $PasswordFile, "--wait-stdout", "--wait-stderr", "--", "/c", $GuestPy, $Agent)
+            $guestControlArgs += $agentArgs
+            $output = & $VBox @guestControlArgs 2>&1
+            $code = $LASTEXITCODE
+            $output | Out-File -FilePath $Log -Encoding utf8
+            if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
+        }
+        Start-Sleep -Seconds $CaptureDelaySeconds
     }
 
-    Start-Sleep -Seconds $CaptureDelaySeconds
     $currentCriterion = "vm-state-and-dump"
     $vmInfo = & $vbox showvminfo $VmName --machinereadable 2>&1
     if ($LASTEXITCODE -ne 0 -or ($vmInfo -join "`n") -notmatch 'VMState="running"') {
@@ -195,14 +224,14 @@ try {
     }
     $captureIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
 
-    $currentCriterion = "agent-completion"
-    if ((Wait-Job -Job $agentJob -Timeout ($HoldSeconds + 120)) -eq $null) {
-        Stop-Job $agentJob -ErrorAction SilentlyContinue
-        throw "Guest agent did not finish within the expected time; see $agentLog"
-    }
-    Receive-Job $agentJob | Out-File -FilePath (Join-Path $RunDir "guest-agent-job.log") -Encoding utf8
-    if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
-    } finally {
+    if (-not $ManualAgent) {
+        $currentCriterion = "agent-completion"
+        if ((Wait-Job -Job $agentJob -Timeout ($HoldSeconds + 120)) -eq $null) {
+            Stop-Job $agentJob -ErrorAction SilentlyContinue
+            throw "Guest agent did not finish within the expected time; see $agentLog"
+        }
+        Receive-Job $agentJob | Out-File -FilePath (Join-Path $RunDir "guest-agent-job.log") -Encoding utf8
+        if ($agentJob.State -ne "Completed") { throw "Guest agent failed; see $agentLog" }
         if ($passwordFile -and (Test-Path $passwordFile)) { Remove-Item $passwordFile -Force }
     }
 
@@ -308,6 +337,7 @@ try {
     }
     if ($agentJob -and $agentJob.State -eq "Running") { Stop-Job $agentJob -ErrorAction SilentlyContinue }
     if ($agentJob) { Remove-Job $agentJob -Force -ErrorAction SilentlyContinue }
+    if ($passwordFile -and (Test-Path $passwordFile)) { Remove-Item $passwordFile -Force -ErrorAction SilentlyContinue }
     if ($canaryProcess -and -not $canaryProcess.HasExited) { Stop-Process -Id $canaryProcess.Id -Force -ErrorAction SilentlyContinue }
     Stop-Transcript | Out-Null
 }

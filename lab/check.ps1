@@ -76,7 +76,18 @@ try {
     $listener.Start()
     Write-Host "OK: Canary port $CanaryPort is free."
 } catch {
-    $failures.Add("MISSING: Canary port $CanaryPort is not free; stop the process using it.")
+    $existingCanary = $false
+    try {
+        $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$CanaryPort/" -TimeoutSec 2
+        $existingCanary = ($response.StatusCode -eq 200 -and
+            $response.Content -match '<title>Glasshouse Local Canary</title>' -and
+            $response.Content -match 'id="note"' -and $response.Content -match 'id="update"')
+    } catch { }
+    if ($existingCanary) {
+        Write-Host "OK: Existing Glasshouse canary server is reachable on port $CanaryPort."
+    } else {
+        $failures.Add("MISSING: Canary port $CanaryPort is occupied by a server that is not the Glasshouse canary.")
+    }
 } finally {
     if ($listener) { $listener.Stop() }
 }
