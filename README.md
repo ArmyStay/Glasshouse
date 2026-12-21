@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
 
 # Glasshouse
 
@@ -186,6 +186,15 @@ Memory images contain credentials. Redaction is a safety default, not a guarante
 
 Entry for the 14th Annual Volatility Plugin Contest (2026), judged on creativity, usefulness, effort, completeness, submission date, and clarity. Last year's results and the bar to clear are [here](https://volatilityfoundation.org/volatility-plugin-contest/). Not affiliated with the Volatility Foundation.
 
-## License
+Donated under Volatility Foundation, Inc. Individual Contributor Licensing Agreement.
 
+# License
 MIT — see [LICENSE](LICENSE).
+
+Third-party dependencies and generated protocol data are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+## AI assistance disclosure
+Designed and built by Naeha, with AI coding assistance.
+
+
+

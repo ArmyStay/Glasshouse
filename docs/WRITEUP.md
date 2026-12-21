@@ -168,25 +168,24 @@ The lab scripts exist because of that. `check.ps1` preflights a machine, and
 that stopped it — because a symbol failure that looks like "nothing found" is
 worse than no tool at all.
 
-## Why it should win
+## Why Glasshouse?
 
-**Creativity.** Glasshouse focuses on recovering browser control-protocol evidence
+Glasshouse focuses on recovering browser control-protocol evidence
 from memory, a useful complement to browser history and application logs.
 
-**Usefulness.** The recovered control-protocol records can complement browser
+The recovered control-protocol records can complement browser
 history and application logs during authorized incident response and agent
 validation. CDP evidence is relevant to browser-context investigations, but it
 does not prove cookie decryption, page completion or exfiltration.
 
-**Effort.** A protocol table generated from the spec, a handle walk, response
+ A protocol table generated from the spec, a handle walk, response
 pairing, sequence rules, redaction, a Windows lab kit, and a 230-test suite
 that passed in the Ubuntu lab container.
 
-**Completeness.** The package includes the plugin, usage instructions, a
+The package includes the plugin, usage instructions, a
 controlled Windows positive report, a qualified ordinary-browsing control, a
 process-heap demo and explicit gaps. The memory sample remains a separate
 private-delivery item.
 
-**Clarity.** The included process-heap demo runs without a full Windows image;
-it recovered 8/8 CDP commands and 0/13 high-level Playwright calls in the
-reported run.
+The included process-heap demo runs without a full Windows image;
+it recovered 8/8 CDP commands 
