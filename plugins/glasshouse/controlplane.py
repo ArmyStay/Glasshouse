@@ -164,17 +164,12 @@ _PIPE_NAME_HINTS = ("\\pipe\\", "namedpipe", "device\\namedpipe")
 YARA_TRIAGE_LABEL = "TRIAGE SIGNAL ONLY — not evidence of malicious activity; not protocol evidence"
 
 
-def timesketch_fields(record, fallback_when=None, fallback_desc="process create time used as fallback; no wall-clock time recovered from the record"):
-    """Timesketch-importable fields for one JSONL record.
+def timesketch_fields(record):
+    """Format an event without inventing a timestamp for untimed evidence.
 
-    Adds ``message``, ``datetime`` (ISO-8601, UTC) and ``timestamp_desc`` so
-    the JSONL timeline imports into Timesketch without further formatting.
-    The Timesketch importer requires ``message``/``datetime``/``timestamp_desc``
-    on every row, so records without a recovered wall-clock time fall back to
-    ``fallback_when`` (epoch ms — typically the owning process's create time,
-    else the image capture time) and say so in ``timestamp_desc``.  Without a
-    usable fallback ``datetime`` is omitted and the ordering claim stays
-    memory-offset only.
+    ``datetime`` is emitted only when a wall-clock timestamp came from the
+    recovered record itself. Untimed rows carry an explicit description and
+    are ordered by process ID and memory offset in the JSONL output.
     """
     fields = {
         "message": sanitize_text(
@@ -195,21 +190,16 @@ def timesketch_fields(record, fallback_when=None, fallback_desc="process create 
         return value if isinstance(value, (int, float)) else None
 
     fields["time_source"] = None
-    fallback_source = "image_capture" if fallback_desc.startswith("image capture") else "process_create"
-    for value, desc, source in ((_epoch_ms(record.get("time")),
-                         "wall-clock time recovered from the protocol record", "record"),
-                        (_epoch_ms(fallback_when), fallback_desc, fallback_source)):
-        if value is None:
-            continue
+    value = _epoch_ms(record.get("time"))
+    if value is not None:
         try:
             fields["datetime"] = datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat()
-            fields["timestamp_desc"] = desc
-            fields["time_source"] = source
-            break
+            fields["timestamp_desc"] = "wall-clock time recovered from the protocol record"
+            fields["time_source"] = "record"
+            return fields
         except (TypeError, ValueError, OverflowError, OSError, ArithmeticError):
-            continue
-    else:
-        fields["timestamp_desc"] = "no wall-clock time recovered; ordering is memory-offset only"
+            pass
+    fields["timestamp_desc"] = "no wall-clock time recovered; ordering is by process ID and memory offset only"
     return fields
 
 
@@ -389,8 +379,8 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             requirements.IntRequirement(name="handle-walk-timeout", description="Wall-clock budget in seconds for the whole handle-table walk (0 = no budget)", default=int(HANDLE_WALK_SECONDS), optional=True),
             requirements.IntRequirement(name="max-scan-mb", description="Maximum unique bytes scanned per VAD", default=2048, optional=True),
             requirements.IntRequirement(name="rule-span-mb", description="Maximum memory-offset span for co-occurrence rules", default=16, optional=True),
-            requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (Timesketch-compatible message/datetime/timestamp_desc fields)", optional=True),
-            requirements.StringRequirement(name="image-capture-time", description="Image capture time (ISO-8601 or epoch ms); the Timesketch datetime fallback for rows without wall-clock times", optional=True),
+            requirements.StringRequirement(name="jsonl", description="Optional JSON Lines output path (message/timestamp_desc; datetime only for recovered event times)", optional=True),
+            requirements.StringRequirement(name="image-capture-time", description="Image capture time (ISO-8601 or epoch ms) for capture-level context; never substituted for event time", optional=True),
             requirements.StringRequirement(name="canary-file", description="File with canary content to locate via salted hashes (verification; plaintext never reported)", optional=True),
             requirements.StringRequirement(name="canary-salt", description="Hex salt for canary digests (default: random per run, printed for verification)", optional=True),
             requirements.StringRequirement(name="yara-file", description="YARA rules for content triage only (triage signal, never protocol evidence)", optional=True),
@@ -409,7 +399,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             ))
         except Exception as exc:
             vollog.warning("Glasshouse process enumeration failed (%s)", type(exc).__name__)
-            return
+            # Continue to the pool scan. A damaged or unavailable active-list
+            # walk must not prevent discovery of browser EPROCESS objects.
+            processes = []
 
         # Short-lived agent scripts have often exited by capture time; pool
         # scanning (psscan) still finds their EPROCESS objects.
@@ -423,7 +415,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 seen_offsets.add(int(proc.vol.offset))
             except Exception:
                 pass
-        if self.config.get("dead-processes", True) and not self.config.get("list-processes", False):
+        if self.config.get("dead-processes", True):
             try:
                 for proc in psscan.PsScan.scan_processes(self.context, kernel_name):
                     try:
@@ -484,7 +476,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     continue
                 classification = classify_process(name, "", scope, parent_name=listing_parents.get(pid),
                                                   child_signals=derive_child_signals(listing_children.get(pid, [])))
-                evidence = list(classification.evidence) + ["cmdline_not_attempted_listing_only", "active_process_list_only"]
+                evidence = list(classification.evidence) + ["cmdline_not_attempted_listing_only"]
+                if alive:
+                    evidence.append("active_process_list_only")
                 if not alive:
                     evidence.append("not_in_active_process_list")
                 filtered = bool(pid_filter(proc))
@@ -493,6 +487,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 selected = classification.selected and not filtered
                 if not classification.selected:
                     evidence.append("scope_no_matching_signal")
+                evidence = list(dict.fromkeys(evidence))
                 self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
                                                     "evidence": evidence, "selected": selected})
                 if selected:
@@ -616,6 +611,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             selected = classification.selected and not filtered
             if not classification.selected:
                 evidence.append("scope_no_matching_signal")
+            evidence = list(dict.fromkeys(evidence))
             self._candidate_diagnostics.append({"pid": pid, "name": name, "role": classification.role,
                                                 "evidence": evidence, "selected": selected,
                                                 "cmdline_error": cmdline_errors.get(id(proc))})
@@ -884,7 +880,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
             action = hit.action
             if region is None:
                 return
-            if region.path:
+            path = str(region.path or "").strip()
+            anonymous_paths = {"n/a", "[anon]", "[heap]", "anonymous", "[anonymous]", "private"}
+            if not bool(region.private) and path and path.lower() not in anonymous_paths:
                 action.add_flag("file_backed_evidence")
                 action.confidence = round(action.confidence * 0.6, 2)
             protection = (region.protection or "").upper()
@@ -1285,12 +1283,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
         stats["bytes_reserved_uncommitted"] = reserved_uncommitted
         stats["vad_commit_charge_bytes"] = commit_charge_bytes
         stats["vad_commit_unknown_vads"] = commit_unknown_vads
-        # Scan-coverage accounting: read failures are already classified by
-        # page-state reason (paged-out/transition/demand-zero/unmapped); VAD
-        # ranges the layer would not map are unmapped too.
-        by_reason = dict(stats.get("bytes_unreadable_by_reason") or {})
-        by_reason["mapping_gap_unknown"] = by_reason.get("mapping_gap_unknown", 0) + unmapped_bytes
-        stats["bytes_unreadable_by_reason"] = by_reason
+        # Coverage describes bytes the scanner actually read or failed to
+        # read. VAD mapping gaps and commit-charge estimates are virtual
+        # address-space accounting, not physical dump coverage.
         stats["script_maps"] = [(start, path) for path, start in script_maps.items()]
         if getattr(self, "_coverage_stats", None) is None:
             self._coverage_stats = []
@@ -1339,16 +1334,6 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                             pid, process_name, len(triage_hits), triage.errors)
         stats["yara_triage_hits"] = len([h for h in hits if "yara_triage" in h.action.flags])
         stats["yara_triage_errors"] = getattr(getattr(self, "_yara", None), "errors", 0)
-        if unmapped_bytes:
-            vollog.warning(
-                "Glasshouse PID %d (%s) unclassified mapping-gap bytes (unmapped/paged-out without swap; may include reserved space): %d",
-                pid, process_name, unmapped_bytes,
-            )
-        if reserved_uncommitted:
-            vollog.info(
-                "Glasshouse PID %d (%s) reserved-but-uncommitted address space (cannot contain data, not counted as unreadable): %d",
-                pid, process_name, reserved_uncommitted,
-            )
         if stats.get("anchor_limit_reached"):
             vollog.warning(
                 "Glasshouse PID %d (%s) anchor budget: per_parser_budget=%d truncated_regions=%d dropped_anchors=%s unparsed_bytes=%d resume_offsets=%s (a negative result is not proof of absence)",
@@ -1401,7 +1386,7 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     try:
                         capture_ms = datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000.0
                     except ValueError:
-                        vollog.warning("Glasshouse image-capture-time %r is not ISO-8601 or epoch ms; rows without wall-clock times fall back to process create times only",
+                        vollog.warning("Glasshouse image-capture-time %r is not ISO-8601 or epoch ms; capture-level context unavailable",
                                        raw_capture)
             all_records = []
             evidence_records = []
@@ -1454,14 +1439,14 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         "risk": "info", "flags": ["scan_incomplete"], "count": 1, "offset": None,
                         "scope": scope, "total_processes": total, "cmdline_unavailable": 0, "rejected_reasons": dict(tally),
                         "processes": sorted(diagnostics, key=lambda item: item["pid"], reverse=True)[:10]})
+                all_records.sort(key=lambda row: (row["pid"], row["offset"] is None,
+                                                  row["offset"] if row["offset"] is not None else 0))
                 jsonl_path = self.config.get("jsonl")
                 if jsonl_path:
                     with open(jsonl_path, "w", encoding="utf-8") as output:
                         for row in all_records:
-                            created = (getattr(self, "_proc_meta", {}).get(row["pid"]) or (None, None, None))[2]
-                            row.update(timesketch_fields(row, fallback_when=created if created is not None else capture_ms,
-                                fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record" if created is not None else
-                                               "image capture time used as fallback; no wall-clock time recovered from the record")))
+                            row["role_evidence"] = list(dict.fromkeys(row.get("role_evidence", [])))
+                            row.update(timesketch_fields(row))
                             output.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
                 for row in all_records:
                     yield (0, (row["pid"], row["process"], row["role"], ",".join(row["role_evidence"]),
@@ -1504,17 +1489,9 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                     "time": None, "framework": "glasshouse", "source": "cve-snapshot", "action": "advisory_context",
                     "method": "cve.context", "target": "", "detail": detail, "risk": "info", "flags": ["context_only_not_exploitation"],
                     "count": 1, "offset": None, "session": "", "message_id": None, "confidence": 1.0, "cve_context": cve_summary})
-            browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates if role == "browser"}
+            browser_pids = {pid: (name, command) for _proc, pid, name, command, role, _evidence in candidates
+                            if role in ("browser", "embedded_browser")}
             process_info = {pid: (name, command, role, evidence) for _proc, pid, name, command, role, evidence in candidates}
-            # Per-process create times: the Timesketch datetime fallback for
-            # rows whose records carry no wall-clock time (the importer
-            # requires datetime on every row).
-            create_ms_by_pid = {}
-            for _proc, pid, *_rest in candidates:
-                try:
-                    create_ms_by_pid[pid] = _proc.get_create_time().timestamp() * 1000.0
-                except Exception:
-                    pass
             stats_totals = {key: {"cdp": 0, "playwright": 0, "mcp": 0, "bidi": 0, "pw_lifecycle": 0, "responses": 0}
                             for key in ("candidate_anchors", "anchors_dropped_by_parser", "rejected_candidates", "hits_by_parser", "finder_errors_by_parser")}
             parser_exceptions = 0
@@ -1738,11 +1715,10 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                 vollog.warning("Glasshouse corroboration linking skipped (%s); records keep their own confidence",
                                type(exc).__name__)
             for record in all_records:
-                created = create_ms_by_pid.get(record.get("pid"))
-                record.update(timesketch_fields(record, fallback_when=created if created is not None else capture_ms,
-                    fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record" if created is not None else
-                                   "image capture time used as fallback; no wall-clock time recovered from the record")))
-            all_records.sort(key=lambda r: (r["time"] is None, r["time"] or 0, r["pid"], r["offset"] if r["offset"] is not None else -1))
+                record["role_evidence"] = list(dict.fromkeys(record.get("role_evidence", [])))
+                record.update(timesketch_fields(record))
+            all_records.sort(key=lambda r: (r["pid"], r["offset"] is None,
+                                            r["offset"] if r["offset"] is not None else 0))
             jsonl_path = self.config.get("jsonl")
             if jsonl_path:
                 try:
@@ -1750,18 +1726,11 @@ class ControlPlane(interfaces.plugins.PluginInterface):
                         if canary is not None:
                             header = {"source": "canary-verification", "salt_hex": canary.salt_hex,
                                       "forms": len(canary.forms), "note": "digests in this file are sha256(salt_hex + form_bytes)"}
-                            header.update(timesketch_fields(header, fallback_when=capture_ms,
-                                fallback_desc="image capture time used as fallback; no wall-clock time recovered from the record"))
+                            header.update(timesketch_fields(header))
                             output.write(json.dumps(header) + "\n")
                         for record in all_records:
                             payload = dict(record)
-                            created = create_ms_by_pid.get(record.get("pid"))
-                            payload.update(timesketch_fields(
-                                record,
-                                fallback_when=created if created is not None else capture_ms,
-                                fallback_desc=("process create time used as fallback; no wall-clock time recovered from the record"
-                                               if created is not None
-                                               else "image capture time used as fallback; no wall-clock time recovered from the record")))
+                            payload.update(timesketch_fields(record))
                             output.write(json.dumps(payload, ensure_ascii=False, default=str) + "\n")
                 except (OSError, TypeError) as exc:
                     vollog.error("Glasshouse could not write JSONL output (%s)", type(exc).__name__)

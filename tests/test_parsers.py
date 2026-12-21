@@ -342,13 +342,17 @@ def test_coverage_summary_and_record_share_the_same_totals():
                       "by_reason": {"paged-out": 50, "unmapped": 10}}
     mib = 1024 * 1024
     stats = [{"bytes_scanned": 300 * mib, "bytes_unmapped": 8 * mib, "bytes_read_errors": 0,
-              "bytes_unreadable_by_reason": {"paged-out": 61 * mib, "transition": 19 * mib, "unmapped": 8 * mib}},
+              "bytes_unreadable_by_reason": {"paged-out": 61 * mib, "transition": 19 * mib, "unmapped": 8 * mib,
+                                             "mapping_gap_unknown": 13 * 1024 * mib}},
              {"bytes_scanned": 112 * mib, "bytes_unmapped": 0, "bytes_read_errors": 0, "bytes_unreadable_by_reason": {}}]
     record = coverage_record(stats)
     assert record["detail"] == "scanned 412 MiB; 88 MiB unreadable (paged-out 61, transition 19, unmapped 8)"
     assert record["scanned_bytes"] == 412 * mib
     assert record["unreadable_bytes"] == 88 * mib
     assert record["by_reason"] == {"paged-out": 61 * mib, "transition": 19 * mib, "unmapped": 8 * mib}
+    assert "mapping gaps" not in record["detail"] and "reserved" not in record["detail"]
+    assert "mapping_gap_unknown" not in record["by_reason"]
+    assert "reserved_uncommitted_bytes" not in record
     assert coverage_record([]) is None
     assert coverage_record(None) is None
 

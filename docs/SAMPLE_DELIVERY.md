@@ -1,8 +1,11 @@
 # Sample delivery plan (memory image)
 
-The submission needs a memory sample that demonstrates the capability.  A
-capture of a 4–8 GB VM is gigabytes, so the delivery mechanics are stated
-here **before anyone has to ask**, along with the integrity story.
+The EX-006 Windows 11 VirtualBox core is retained locally under the ignored
+`results/` directory. It is 4,438,817,548 bytes and its SHA-256 is recorded in
+`reports/exp 006/FINAL_REPORT.md`. No compressed memory archive has been made
+and the image has not been uploaded or shared. It contains unrelated guest
+memory, so private delivery requires a confirmed contest-organiser recipient
+and destination.
 
 ## What ships
 
@@ -42,7 +45,7 @@ the contest organiser only** — never publicly hosted, never in a PR or issue.
   encrypted USB drive posted to an address the organiser provides.  Say
   plainly in the submission email that the sample is available and how.
 - **Retention:** the sample stays access-controlled on our side (per
-  `HUMAN_TASKS.md`); it is deleted on request after judging.
+  `internal/HUMAN_TASKS.md`); it is deleted on request after judging.
 
 ## Sanitisation checklist (before hashing)
 

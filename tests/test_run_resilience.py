@@ -335,7 +335,8 @@ def test_cve_context_emits_version_context_and_snapshot_hash(monkeypatch, tmp_pa
     plugin.run(); list(captured['generator'])
     rows = [json.loads(x) for x in (tmp_path / 'cve.jsonl').read_text().splitlines()]
     record = next(r for r in rows if r['action'] == 'advisory_context')
-    assert record['time_source'] == 'image_capture'
+    assert record['time_source'] is None
+    assert 'datetime' not in record
     assert record['cve_context']['comparisons'][0]['version_predates_release_with_fix']
     assert 'context_only_not_exploitation' in record['flags']
 

@@ -8,7 +8,14 @@ venv/
 *.elf
 *.vmem
 *.jsonl
+!/reports/ex 002/results.jsonl
 results/
+reports/exp 004/*.txt
+reports/exp 004/*.exe
+reports/exp 004/vol-cache/
+reports/ex 003/*.raw
+reports/exp 005/negative-control/*.txt
+
 
 *.egg-info/
 build/

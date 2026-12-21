@@ -13,61 +13,46 @@ tired-proof: read it top to bottom in ten minutes.*
 > read back as unreadable (unreadable, never absent), and a judge must not
 > read a platform-level miss as a plugin miss.
 
-## An agent did something nobody logged
+> **Current validation status:** the current-code EX-006 Windows 11 run
+> recovered redacted typed input, cookie-read CDP records, navigation and
+> screenshot records, and shared named-pipe rows. It recovered no high-level
+> Playwright API rows, TCP debug listener, or sequence finding. Netscan was
+> inconclusive because 64 objects were malformed/unreadable. The Linux raw
+> process demo recovered 8/8 CDP commands and 0/13 high-level Playwright calls.
+> Raw Playwright API timestamps and `file:line` provenance remain unproven.
 
-An AI agent ran overnight on a research workstation. Its task was modest:
-log into the internal portal, check a report, log out. The agent's own log
-says exactly that — three entries, all boring. The next morning the portal's
-session cookie has been used from a collector site that was never in the
-task, and nobody can say when, or by whom.
+## What the Windows capture actually recovered
 
-The workstation is captured — a VM snapshot, or a crash dump, or WinPmem on
-the live box. Now look at what the standard tools say:
+The current-code positive run is EX-006, a controlled Playwright session in
+the Windows 11 VM. The guest agent visited a local canary page, entered a
+dummy marker, used a demo cookie and requested a screenshot. Glasshouse ran
+with default `auto` scope against the captured memory image. It emitted 124
+JSONL rows: 86 CDP records, 33 `playwright_lifecycle` records, four
+shared-handle rows and one coverage row.
 
-```text
-vol -f mem.elf windows.pslist
-PID   PPID  Image          ...
-4242  3980  python.exe     agent_session.py --url http://portal.example
-6104  4242  chrome.exe     --remote-debugging-pipe
+Examples from the recovered CDP records:
 
-vol -f mem.elf windows.cmdline     ->   same two lines
-vol -f mem.elf windows.netscan     ->   chrome.exe listening on 127.0.0.1:4xxxx
-```
+| Evidence | Recovered detail |
+|---|---|
+| `Input.insertText` | One row; input redacted as `[REDACTED:typed-input len=47]` |
+| `Storage.getCookies` | Three rows; repeated memory occurrences do not establish three separate user reads |
+| `Page.navigate` | Canary URL `http://10.0.2.2:8765/` |
+| `Page.captureScreenshot` | Three rows |
 
-A browser. A Python process. A loopback listener. Nothing about a cookie,
-nothing about a second navigation, nothing about what the agent did — because
-none of that was ever written to disk. The driver was deliberately
-unlabelled; the debug channel is a pipe, not a command line; and the agent's
-log is a record of what someone *chose* to log, not of what happened.
+The run recovered **zero `framework=playwright` rows** and no sequence
+finding. The 33 lifecycle rows are not evidence of recovered Playwright API
+calls. Four handle rows connect `node.exe` PID 1524 and headless Chrome PID
+8392 through named pipes. This is consistent with Chrome debug transport or
+a stdio capture harness; the rows do not distinguish those explanations or
+prove a user action by themselves. Netscan did not recover a TCP debug
+listener and is inconclusive because 64 objects were malformed or unreadable.
+Full commands, process tree, exit codes and counts are in
+[`reports/exp 006/FINAL_REPORT.md`](../reports/exp%20006/FINAL_REPORT.md).
 
-Now the same image with Glasshouse:
-
-```text
-vol -f mem.elf windows.glasshouse.ControlPlane --jsonl out.jsonl
-```
-
-```json
-{"time": 1765200000123, "framework": "playwright", "action": "read_cookies", "method": "BrowserContext.cookies", "risk": "high", "outcome": null, "offset": "0x1181", ...}
-{"time": null, "framework": "cdp", "action": "navigate", "method": "Page.navigate", "target": "https://portal.example/login", "offset": "0x1002", ...}
-{"time": null, "framework": "cdp", "action": "type", "method": "Input.insertText", "detail": "[REDACTED:typed-input len=12]", "risk": "medium", "offset": "0x1055", ...}
-{"time": null, "framework": "cdp", "action": "read_cookies", "method": "Storage.getCookies", "risk": "high", "flags": ["cookie_read"], "outcome": "result", "offset": "0x109c", ...}
-{"time": null, "framework": "cdp", "action": "navigate", "method": "Page.navigate", "target": "https://collector.example/beacon?tok=[REDACTED]", "offset": "0x111d", ...}
-```
-
-This is real plugin output — with its provenance stated inline, because the
-chain matters: it was recovered from **Linux** Chromium 153 process memory
-in a supplied report (`VALIDATION_REAL_MEMORY.md`); the raw dumps were not
-supplied and the run has **not** been reproduced in this repository, and the
-**Windows** re-run is pending (see `HUMAN_TASKS.md`). What the rows show: a
-login navigation, typed input (redacted), a cookie-store read whose recovered
-response shows the command **succeeded** (`outcome: result`, paired by
-session and message id), and then a navigation to a new origin with its
-token value redacted. Playwright's own records carry millisecond timestamps
-and the script `file:line` that issued each call. Each row keeps the memory
-offset it was carved from, so any claim can be re-examined in the image.
-
-That is the whole pitch: **the control plane of the browser survives in RAM
-even when every log is silent about it.**
+The captured input and cookie method show that those protocol-shaped records
+were recovered from this controlled session. They do not prove page-level
+completion or identify a human actor. Glasshouse is evidence-finding, not a
+verdict engine.
 
 ## Why not just read the agent's logs?
 
@@ -81,16 +66,28 @@ is a second witness. It records what the controller and the browser actually
 said to each other, regardless of what anyone chose to write down. When the
 two witnesses disagree, that disagreement is itself evidence.
 
-## The negative control
+## The negative control and misses
 
-Forensics tools that always produce output are worse than no tool. The same
-plugin run over a capture of **ordinary browsing** — a human, a normal
-Chrome, no automation driver, no debugging session — reports zero sequence
-findings and no high-risk actions, because Glasshouse recovers protocol
-messages, not vibes: no `apiName` records, no JSON-RPC commands, no debug
-listeners, nothing to report. The test suite pins this behaviour
-(`tests/test_review_findings.py`, `tests/test_rules.py`), and the lab script
-asks for a negative capture next to the positive one (`HUMAN_TASKS.md`).
+EX-005 is a qualified negative control: it captured ordinary Chrome browsing
+without a running Playwright/controller process, but it did not start from a
+clean VM snapshot. Its default-scope output had no high/critical rows, no
+sequence rows, no `Input.insertText` and no `Storage.getCookies`. It did
+contain one informational WebView2 event and two low-risk `iprt-pipe` handle
+rows shared with `VBoxService`; those do not establish browser automation.
+Netscan reported 107 malformed/unreadable objects, so no listener row is
+inconclusive. The reported VAD mapping-gap and reserved-memory totals were
+implausibly large and are explicitly unreliable, not coverage measurements.
+See [`reports/exp 005/FINAL_REPORT.md`](../reports/exp%20005/FINAL_REPORT.md).
+
+Other misses constrain the claim. Cridex is Windows XP SP3 with 17 listed
+processes and no browser, so its empty default-scope output says nothing
+about browser recovery. A separate WinPmem Windows 11 image yielded no
+`pslist` or `netscan` rows and no demonstrated typed input or cookie read;
+it is not usable positive validation. The local Linux raw-process demo
+recovered 8/8 CDP commands but 0/13 high-level Playwright calls. The EX-006
+Windows run likewise recovered no high-level Playwright rows or TCP debug
+listener. These are recorded misses, not evidence that the actions never
+occurred.
 
 ## What it does, briefly
 
@@ -100,16 +97,16 @@ asks for a negative capture next to the positive one (`HUMAN_TASKS.md`).
   JSON objects around known anchors and validating their shape against the
   **official protocol definition** (681 commands / 232 events, generated
   table, drift-tested).
-- **Normalises** everything into one timeline with per-hit provenance
-  (offset, VAD region, private/file-backed, protection). Typed input and
-  secrets are redacted by default.
-- **Attributes** the controller by evidence: process relationships (a child
-  browser on `--remote-debugging-pipe`, a child carrying framework markers),
-  debug listeners and their clients from `netscan`, script `file:line` from
-  Playwright metadata — never by process name alone.  The kernel handle
-  table (`windows.handles` work, in-plugin) resolves the transport itself:
-  *process 4412 holds handle 0x1c to the same pipe object as chrome.exe
-  handle 0x2b4* — object-manager proof, not a port guess.
+- **Normalises** recovered records with per-hit provenance (offset, VAD
+  region, private/file-backed, protection). Untimed rows are ordered by process
+  and offset; that order is not event chronology. Typed input and secrets are
+  redacted by default.
+- **Attributes** the controller from process relationships, command-line markers,
+  listeners and Playwright `file:line` metadata, without using process name
+  alone. The handle walk can find processes opening the same named pipe. In
+  EX-006, the Node and headless Chrome handles are consistent with debug
+  transport or a stdio capture harness; that pairing does not establish which
+  protocol used it.
 - **Avoids guessing outcomes.** Recovered response-shaped records are not
   automatically paired with commands: heap data alone does not reliably prove
   that a command and response belong to the same transport and lifetime.
@@ -140,20 +137,19 @@ is content triage only; for general YARA scanning Volatility's
 
 The local demo (`demo/`, `lab/spike.ps1`) drives a real browser through the
 same flows and captures a disposable VM memory image end-to-end; the sample
-workflow is written down step by step in `HUMAN_TASKS.md`. The JSONL output
-carries Timesketch-compatible `message`/`datetime`/`timestamp_desc` fields
-(the timeline imports directly); the table output is readable as-is.
+workflow is written down step by step in `internal/HUMAN_TASKS.md`. The JSONL output
+carries `message`/`timestamp_desc` fields, with `datetime` only for wall-clock
+values recovered from the protocol record. Untimed rows remain untimed; offsets
+are locations, not event timestamps. The table output is readable as-is.
 
 ## Getting the sample
 
-Stated before anyone asks: the demo memory sample (VirtualBox ELF core, a
-few GB compressed) ships as a password-protected archive over a **private
-link restricted to the judges**, with the **SHA-256 quoted in the submission
-email** and repeated in `SUMMARY.md` inside the archive; the password travels
-in a separate message, and SFTP or post is available on request.  The full
-plan — what ships, the hash workflow, sanitisation checklist, and retention —
-is `docs/SAMPLE_DELIVERY.md`.  The image contains unrelated guest memory and
-is never publicly hosted.
+The EX-006 VirtualBox ELF core (4,438,817,548 bytes) is retained locally and
+its SHA-256 is recorded in the EX-006 report. No transfer archive or private
+link has been created. The dump contains unrelated guest memory. Any delivery
+must be private to the contest organiser, after the recipient and destination
+are confirmed. See `docs/SAMPLE_DELIVERY.md` for the hash workflow and
+sanitisation limits.
 
 ## What this does not prove
 
@@ -165,15 +161,15 @@ evidence-finding, not verdict-finding.
 
 ## Honest limits
 
-- Nothing netscan- or VAD-related has been validated against a live Windows
-  image yet (it rests on Volatility 3 (volatility3 2.28.2) source). The
-  recovery pipeline's only real-memory evidence is a **supplied report**, not
-  a validation: `VALIDATION_REAL_MEMORY.md` records 8/8 raw CDP commands with
-  full parameters and 13 Playwright calls with timestamps and script
-  locations recovered from Linux Chromium 153 process memory — but the raw
-  dumps were never supplied and the experiment has not been reproduced here.
-  Until the Windows run in `HUMAN_TASKS.md` lands, these numbers are a
-  report, and the write-up treats them as such.
+- The EX-005 sample archive has not been delivered. Its Windows guest used
+  account `naeha`, not the planned `labuser` account; this account difference
+  must be noted before reproducing or publishing the run.
+
+- EX-006 exercised VAD scanning, process selection, handle correlation, and
+  netscan on a live Windows 11 VM image. Netscan was inconclusive: 64
+  malformed/unreadable objects and no recovered TCP debug listener. The
+  Linux process-memory report's 13 high-level Playwright calls were not
+  reproduced by the local demo, which recovered 0/13.
 - A memory scan sees what is still resident. Overwritten, freed, compressed
   or pagefile-resident bytes are reported **unreadable**, never "absent".
   Timing reconstruction is best-effort: wall-clock times come only from
@@ -212,5 +208,5 @@ evidence-finding, not verdict-finding.
   kit, and a test suite that keeps every claim honest.
 - **Completeness:** plugin, docs, demo, negative control, sample workflow,
   and an honest limits section — including the things it cannot do.
-- **Clarity:** the timeline above is the product. Ten minutes from install to
-  first output.
+- **Clarity:** the recovered-evidence rows are the product. Ten minutes from
+  install to first output.

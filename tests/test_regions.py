@@ -88,7 +88,7 @@ def test_huge_reserved_vad_reads_nothing_and_counts_everything_unreadable(monkey
 
 
 def test_hits_carry_their_vad_region_and_provenance_lowers_confidence(monkeypatch):
-    region = Region(0x1000, 0x100, True, r"C:\cache\evil.html", "PAGE_READWRITE")
+    region = Region(0x1000, 0x100, False, r"C:\cache\evil.html", "PAGE_READWRITE")
     action = Action("cdp", "event", "Page.frameNavigated", Kind.NAVIGATE, confidence=1.0)
     hit = Hit(0x1010, action, region)
     controlplane.ControlPlane._annotate_hit(hit)
@@ -106,6 +106,22 @@ def test_hits_carry_their_vad_region_and_provenance_lowers_confidence(monkeypatc
     assert browser_action.risk.value == "info" and "rwx_region" not in browser_action.flags
 
 
+def test_private_anonymous_region_is_not_labelled_file_backed():
+    region = Region(0x1000, 0x100, True, "N/A", "PAGE_READWRITE")
+    action = Action("cdp", "event", "Page.loadEventFired", Kind.OTHER, confidence=1.0)
+    controlplane.ControlPlane._annotate_hit(Hit(0x1010, action, region))
+    assert "file_backed_evidence" not in action.flags
+    assert action.confidence == 1.0
+
+
+def test_private_region_with_non_file_path_is_not_labelled_file_backed():
+    region = Region(0x1000, 0x100, True, "[anon]", "PAGE_READWRITE")
+    action = Action("cdp", "event", "Page.loadEventFired", Kind.OTHER, confidence=1.0)
+    controlplane.ControlPlane._annotate_hit(Hit(0x1010, action, region))
+    assert "file_backed_evidence" not in action.flags
+    assert action.confidence == 1.0
+
+
 def test_child_signals_select_an_unlabelled_runtime_as_controller():
     signals = derive_child_signals([("chrome.exe", r"C:\ms-playwright\chrome-win\headless_shell.exe --remote-debugging-pipe")])
     assert "child_browser_debug_transport" in signals
@@ -116,7 +132,7 @@ def test_child_signals_select_an_unlabelled_runtime_as_controller():
 
 
 def test_child_signals_select_shells_that_launch_browsers_in_auto_scope():
-    signals = derive_child_signals([("chrome.exe", "chrome.exe")])
+    signals = derive_child_signals([("chrome.exe", "chrome.exe"), ("msedge.exe", "msedge.exe")])
     assert signals == ["child_is_browser"]
     from glasshouse.parsers.attribution import classify_process
     result = classify_process("explorer.exe", "explorer.exe", "auto", child_signals=signals)
@@ -144,8 +160,8 @@ def test_commit_charge_and_missing_charge_are_reported_separately(monkeypatch):
     assert stats['bytes_reserved_uncommitted'] == 0x10000 - 8192
     cov = coverage_record([stats])
     assert cov['unreadable_bytes'] == 0
-    assert cov['by_reason']['mapping_gap_unknown'] == 8192
-    assert 'unclassified mapping gaps' in cov['detail']
+    assert 'mapping_gap_unknown' not in cov['by_reason']
+    assert 'mapping gaps' not in cov['detail']
     # A VAD without a usable commit charge is counted, never assumed zero.
     plugin, proc, _layer = _fake_plugin(monkeypatch, [], [FakeVad(0x1000, 0x10000)])
     _, stats = controlplane.ControlPlane._scan_process(plugin, proc, 10, 'chrome.exe')
@@ -165,9 +181,9 @@ def test_zero_commit_charge_gaps_are_reserved_not_unreadable(monkeypatch):
     assert stats['bytes_reserved_uncommitted'] == 2 * 1024 * 1024 * 1024
     cov = coverage_record([stats])
     assert cov['unreadable_bytes'] == 0
-    assert cov['reserved_uncommitted_bytes'] == 2 * 1024 * 1024 * 1024
+    assert 'reserved_uncommitted_bytes' not in cov
     assert cov['by_reason'].get('mapping_gap_unknown', 0) == 0
-    assert 'reserved but never committed' in cov['detail']
+    assert 'reserved but never committed' not in cov['detail']
 
 
 def test_clear_mem_commit_flag_marks_gap_reserved_even_without_charge(monkeypatch):
@@ -180,7 +196,7 @@ def test_clear_mem_commit_flag_marks_gap_reserved_even_without_charge(monkeypatc
     assert stats['bytes_unmapped'] == 0
     assert stats['bytes_reserved_uncommitted'] == 2 * 1024 * 1024 * 1024
     cov = coverage_record([stats])
-    assert cov['reserved_uncommitted_bytes'] == 2 * 1024 * 1024 * 1024
+    assert 'reserved_uncommitted_bytes' not in cov
     assert cov['by_reason'].get('mapping_gap_unknown', 0) == 0
 
 
@@ -245,7 +261,7 @@ def test_user_space_limit_follows_the_layer_architecture():
 
 def test_renderer_demotion_and_file_backed_discount_both_apply():
     from volatility3.plugins.glasshouse import controlplane as cp
-    region = Region(0x1000, 0x100, True, r"C:\cache\page.html", "PAGE_READWRITE")
+    region = Region(0x1000, 0x100, False, r"C:\cache\page.html", "PAGE_READWRITE")
     action = Action("cdp", "command", "Runtime.evaluate", Kind.EVALUATE, confidence=1.0)
     cp._demote_renderer_content(action)
     cp.ControlPlane._annotate_hit(Hit(0x1010, action, region))
