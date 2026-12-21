@@ -137,7 +137,8 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
 
     Returns None when nothing was scanned; otherwise carries the human line
     (``scanned 412 MiB; 88 MiB unreadable (paged-out 61, transition 19,
-    unmapped 8)``) plus scanner read counts for ``verdict.json``.
+    unmapped 8)``) plus scanner read counts and separate VAD commit-charge
+    accounting for ``verdict.json``. VAD charge is not physical scan coverage.
     """
     stats = list(scan_stats or ())
     if not stats:
@@ -158,6 +159,10 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
         "bytes_unscanned_after_anchor_budget": totals.get("bytes_unscanned_after_anchor_budget", 0),
         "unreadable_bytes": totals["unreadable"],
         "by_reason": dict(totals["by_reason"]),
+        "vad_commit_charge_bytes": sum(int(item.get("vad_commit_charge_bytes", 0) or 0)
+                                        for item in stats),
+        "vad_commit_unknown_vads": sum(int(item.get("vad_commit_unknown_vads", 0) or 0)
+                                       for item in stats),
         "truncated_regions": totals.get("truncated_regions", 0),
     }
 

@@ -23,6 +23,9 @@
   `reports/ex 002/results.jsonl`.
 - SHA-256:
   `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b`.
+- Original EX-002 core from `run-20261215-192110`:
+  `EE4F48F4455AAE3C8EFD5C1F4FAAB62E7987A3349AD2A583186898394C098811`
+  (4,438,817,548 bytes).
 - The original VM core/dump file is not present in this checkout, so it cannot
   be hashed or reproduced locally here. Preserve the original core before
   moving or deleting the VM evidence.

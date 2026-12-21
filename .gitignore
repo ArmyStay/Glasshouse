@@ -8,6 +8,7 @@ venv/
 *.elf
 *.vmem
 *.jsonl
+!/reports/ex 002/results.jsonl
 results/
 reports/exp 004/*.txt
 reports/exp 004/*.exe
