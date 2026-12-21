@@ -168,7 +168,15 @@ The tool finds possible evidence, not verdicts. A protocol-shaped record is not 
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Submission checklist](docs/SUBMISSION_CHECKLIST.md) · [Scope table](docs/SCOPE_TABLE.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [Remaining work](docs/internal/HUMAN_TASKS.md)
+1. [Contest write-up](docs/WRITEUP.md) - entry narrative and evidence.
+2. [Usage and Windows lab](docs/LAB_WINDOWS.md) - setup and reproduction commands.
+3. [Validation notes](docs/VALIDATION_REAL_MEMORY.md) - real-image results and caveats.
+4. [Submission checklist](docs/SUBMISSION_CHECKLIST.md) - package contents and remaining delivery steps.
+5. [Sample delivery](docs/SAMPLE_DELIVERY.md) - handling the private memory sample.
+6. [Scope table](docs/SCOPE_TABLE.md) - supported evidence and limits.
+7. [Plain-language explainer](docs/EXPLAINER.md) - how the tool works.
+8. [Sequence rules](docs/SEQUENCE_RULES.md) - detection logic and interpretation.
+9. [Remaining work](docs/internal/HUMAN_TASKS.md) - internal follow-up notes.
 
 ## Safety
 
