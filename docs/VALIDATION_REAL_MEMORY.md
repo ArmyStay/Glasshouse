@@ -10,6 +10,12 @@ Glasshouse registered and ran. A `--scope all --stats` run scanned some process 
 
 The reported environment passed 173 synthetic tests; its exact repository revision was not established. These results do not establish end-to-end Windows validation. Next, rerun the command-line fix and use the new failure diagnostics (process source and parent layer/type) to inspect failing active and pool-scanned process objects before changing layer handling. A controlled modern Windows browser-automation image is still needed.
 
+This checkout does include a later controlled Windows EX-002 run with
+Volatility output and a 136-row JSONL, but the run predated the latest
+selection, provenance, timeline, and coverage changes. Its original VM core
+is not included here, so it has not been reproduced against the exact
+submitted revision.
+
 ## Earlier Linux process-memory report
 
 The report supplied on 8 Dec 2026 describes Linux headless Chromium process-memory scans, **not** a Volatility run against a Windows memory image.

@@ -13,6 +13,13 @@ tired-proof: read it top to bottom in ten minutes.*
 > read back as unreadable (unreadable, never absent), and a judge must not
 > read a platform-level miss as a plugin miss.
 
+> **Current validation status:** EX-002 recovered CDP commands, input, cookie
+> reads, and handle evidence, but zero Playwright records, listeners, or
+> sequence findings. The Linux demo also recovered 8/8 CDP commands and zero
+> Playwright records in the committed run. Raw Playwright timestamps and
+> `file:line` provenance are therefore not demonstrated in the submitted
+> artifacts. The Windows and Linux runs predate the submitted code changes.
+
 ## An agent did something nobody logged
 
 An AI agent ran overnight on a research workstation. Its task was modest:
@@ -165,6 +172,10 @@ and every rule finding carries its caveat and confidence. The plugin is
 evidence-finding, not verdict-finding.
 
 ## Honest limits
+
+- The EX-005 sample archive has not been delivered. Its Windows guest used
+  account `naeha`, not the planned `labuser` account; this account difference
+  must be noted before reproducing or publishing the run.
 
 - Nothing netscan- or VAD-related has been validated against a live Windows
   image yet (it rests on Volatility 3 (volatility3 2.28.2) source). The

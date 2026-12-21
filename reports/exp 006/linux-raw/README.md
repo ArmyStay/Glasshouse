@@ -42,3 +42,13 @@ D1C09C9D92B39BEBA29A518ECB80D50B4088A234E40229B2E47E46F645EE0024  playwright-con
 ```
 
 These process heaps contain only the demo's randomly generated canary marker and cookie, not user browsing data. The scanner output applies its normal redaction. Treat the compressed heaps as sensitive memory artifacts.
+
+## Publication review
+
+The two heap files were intentionally published as reproducibility artifacts
+for this controlled demo. A decompression-level text scan found no email
+addresses or secret/password-label indicators. The controller heap contained
+the generated `glasshouse-raw-*` marker and `raw-demo-only-*` cookie; the
+browser heap contained loopback-demo and runtime strings. They should still
+be handled as memory artifacts, but they are not snapshots of a user's
+browsing profile or host account.

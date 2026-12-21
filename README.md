@@ -28,6 +28,10 @@ EX-002 captured a controlled Playwright session in the Windows 11 VM. These five
 
 Offsets identify locations in process memory; they do not establish event order. Untimed rows are left without `datetime` and sorted by process ID and offset. The capture recovered typed input and a cookie read; it did not recover a TCP debug listener. See the [EX-002 summary](reports/ex%20002/SUMMARY.md) and the limits in [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
 
+This capture recovered CDP commands, input, cookie reads, and handle evidence; it recovered zero Playwright records, zero listeners, and zero sequence findings. The Windows and Linux captures above predate the submitted code changes; rerun them before making stronger validation claims.
+
+The EX-002 136-row JSONL is checked in at [results.jsonl](reports/ex%20002/results.jsonl) with SHA-256 `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b`. Its original VM core/dump is not included, so a repeat from the original core is still pending.
+
 ## The problem
 
 An agent logs in, reads a cookie, and leaves. Its log says three boring things. The next morning the cookie has been replayed from a domain that was never in the task — and nothing on disk shows when or by whom, because the driver was unlabelled and the debug channel was a pipe, not a command line.
@@ -42,7 +46,7 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Pairs response outcomes **only where the handle walk proved the transport**: a shared debug pipe is independent evidence, so a denied command shows `outcome=error` and does not complete a rule sequence. Responses from processes without that evidence stay flagged `response_transport_unverified`.
 - Populates each record's **`corroboration`** list from independent layers (kernel handle, socket, protocol, VAD section, canary) for the same process, and derives a small confidence increment from the agreement instead of a hand-assigned guess.
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
-- Emits a readable table or Timesketch-shaped JSONL with message fields; only recovered wall-clock event times receive `datetime`.
+- Emits a readable table or JSONL with message fields; only recovered wall-clock event times receive `datetime`. Untimed rows are not Timesketch chronology and should not be imported with an assumed timestamp.
 
 ## Interpretation limits
 

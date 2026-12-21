@@ -31,9 +31,9 @@ async function main() {
   await cdp.send("Page.captureScreenshot", { format: "png" });
   await cdp.send("Page.navigate", { url });
   await page.screenshot();
-  await context.close();
   process.stdout.write("READY\n");
-  await lines.next();
+  await lines.next(); // hold until the host sends "capture"
+  await context.close();
   input.close();
   await browser.close();
 }

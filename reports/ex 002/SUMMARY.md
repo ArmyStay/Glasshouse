@@ -17,4 +17,23 @@
 - Scanner stats: `read_error_bytes=0`, `empty_read_bytes=0`, `finder_errors=0`, `parser_errors=0`
 - Scan coverage: 108 MiB scanned, 0 MiB unreadable
 
+## Artifact provenance
+
+- The checked-in 136-row JSONL is
+  `reports/ex 002/results.jsonl`.
+- SHA-256:
+  `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b`.
+- The original VM core/dump file is not present in this checkout, so it cannot
+  be hashed or reproduced locally here. Preserve the original core before
+  moving or deleting the VM evidence.
+- The exact Glasshouse invocation shape recorded by the lab is:
+
+```powershell
+vol.exe -p .\plugins -f <core-path> glasshouse.controlplane.ControlPlane --jsonl <run-dir>\results.jsonl --stats --canary-file <canary-path> --image-capture-time <utc-iso>
+```
+
+Repeat this run only with the original core and a matching checkout. Record
+the core SHA-256, Volatility version, plugin Git commit, Python version,
+browser version, and guest OS build beside the resulting JSONL.
+
 The run recovered the controller, browser, form input, CDP evaluate/cookie/screenshot actions, salted canary matches, and shared debug transport handles. The TCP socket-pair/listener gate remains unavailable in this capture.
