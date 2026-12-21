@@ -204,6 +204,24 @@ try {
             if ($code -ne 0) { throw "Guest agent failed with exit code $code" }
         }
         Start-Sleep -Seconds $CaptureDelaySeconds
+
+        # Prove the capture window still contains both the Python controller
+        # and its Chromium child. Keep only the relevant process rows in the
+        # evidence file so unrelated guest process details are not collected.
+        $currentCriterion = "guest-process-verification"
+        $tasklistArgs = @("guestcontrol", $VmName, "run", "--exe", "C:\Windows\System32\tasklist.exe", "--username", $guestUser)
+        if ($guestDomain) { $tasklistArgs += @("--domain", $guestDomain) }
+        $tasklistArgs += @("--passwordfile", $passwordFile, "--timeout", "30000", "--", "/FO", "CSV", "/NH")
+        $tasklistOutput = & $vbox @tasklistArgs 2>&1
+        $tasklistExit = $LASTEXITCODE
+        $relevantProcesses = @($tasklistOutput | Where-Object { "$_" -match '"(?:python|chrome)\.exe"' })
+        $processEvidencePath = Join-Path $RunDir "guest-processes-before-capture.txt"
+        $relevantProcesses | Out-File -FilePath $processEvidencePath -Encoding utf8
+        if ($tasklistExit -ne 0) { throw "Guest process verification failed with exit code $tasklistExit; see $processEvidencePath" }
+        if (-not ($relevantProcesses -match '"python\.exe"') -or -not ($relevantProcesses -match '"chrome\.exe"')) {
+            throw "Python controller or Chromium was not running before capture; see $processEvidencePath"
+        }
+        Write-Host "Verified live Python and Chromium processes before capture: $($relevantProcesses -join '; ')"
     }
 
     $currentCriterion = "vm-state-and-dump"
