@@ -32,20 +32,20 @@ EX-006 is a fresh Windows 11 run against the current code. It recovered one reda
 
 The Linux raw-process demo recovered **8/8 CDP commands and 0/13 high-level Playwright calls**. That run exercises the framework-neutral scanner over selected process heaps, not Volatility Windows process discovery. EX-002 is older and predates the current code. Its JSONL is 136 rows; the original core is absent from the checkout, so its recorded core hash cannot be independently verified here.
 
-The EX-002 136-row JSONL is checked in at [results.jsonl](reports/ex%20002/results.jsonl) The published SHA-256 is for its CRLF working-tree bytes: `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b` (142,665 bytes). The Git-stored LF blob is 142,529 bytes and hashes to `6cce8b9daa53bcdea110aa06623d8d4e1e58051f97c1897abf2b752d3e5c69b7`. Its original VM core/dump is not included, so a repeat from the original core is still pending.
+The EX-002 136-row JSONL is checked in at [results.jsonl](reports/ex%20002/results.jsonl). The published SHA-256 is for its CRLF working-tree bytes: `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b` (142,665 bytes). The Git-stored LF blob is 142,529 bytes and hashes to `6cce8b9daa53bcdea110aa06623d8d4e1e58051f97c1897abf2b752d3e5c69b7`. Its original VM core/dump is not included, so a repeat from the original core is still pending.
 
 ## The problem
 
 An agent logs in, reads a cookie, and leaves. Its log says three boring things. The next morning the cookie has been replayed from a domain that was never in the task — and nothing on disk shows when or by whom, because the driver was unlabelled and the debug channel was a pipe, not a command line.
 
-`pslist`, `cmdline`, and `netscan` give you a browser, a Python process, and a loopback listener. They cannot tell you **which click was the agent's**. RAM can: the controller and the browser left their conversation in the heaps, whether or not anyone wrote it down.
+`pslist`, `cmdline`, and `netscan` give you a browser, a Python process, and a loopback listener. They cannot tell you **which click was the agent's**. Memory may retain fragments of the controller–browser conversation even when no one wrote them to a log.
 
 ## What it does
 
 - Carves **CDP** commands/events, **Playwright** call records, and **MCP `tools/call`** records from process heaps — UTF-8 and UTF-16LE, including messages smuggled inside `Target.sendMessageToTarget`.
 - Validates every CDP method against a table generated from the official protocol definition (681 commands / 232 events, drift-tested).
-- **Attributes the controller by evidence**, not by name: shared pipe handles to the browser's debug transport, `--remote-debugging-pipe` children, `netscan` listeners, Playwright `file:line` metadata.
-- Pairs response outcomes **only where the handle walk proved the transport**: a shared debug pipe is independent evidence, so a denied command shows `outcome=error` and does not complete a rule sequence. Responses from processes without that evidence stay flagged `response_transport_unverified`.
+- **Supports evidence-based attribution** using process relationships, shared handles, debug arguments, `netscan` listeners, and Playwright `file:line` metadata where available. A shared pipe can also be a capture harness.
+- Attempts response pairing only when its two-sided handle-evidence gate is met; responses without that evidence are marked `response_transport_unverified`. Pipe identity and message IDs alone do not prove a command's outcome.
 - Populates each record's **`corroboration`** list from independent layers (kernel handle, socket, protocol, VAD section, canary) for the same process, and derives a small confidence increment from the agreement instead of a hand-assigned guess.
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
 - Emits a readable table or JSONL with message fields; only recovered wall-clock event times receive `datetime`. Untimed rows are not Timesketch chronology and should not be imported with an assumed timestamp.
@@ -55,9 +55,9 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Recovered Playwright lifecycle records can link frames/pages to a browser
   context when their parents are unambiguous; missing or stale records can
   prevent or mislead correlation. A context can contain multiple pages.
-  Response pairing needs a handle-proven debug pipe in the same process; a
-  matching message id alone is still never sufficient, and a process with one
-  proven pipe is assumed to have one transport.
+  Response pairing uses a two-process handle-evidence gate; a matching message
+  ID alone is not sufficient, and a shared pipe does not by itself prove its
+  purpose or establish that every record belongs to that transport.
 - MCP navigation-target matches without timestamps are possible leads, not proof
   that a tool call caused an action. Different processes are not joined, and two
   equally close candidates are flagged `agent_correlation_ambiguous` instead of
@@ -95,7 +95,11 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 
 ## Use case: red/purple detection-coverage validation
 
-Red teams are building adversary-emulation tiers around `browser-use`-style agents and measuring which defenses catch them. Glasshouse gives the blue side a forensic answer: after an emulated session, the memory image shows what the control plane actually left behind — kernel-side evidence (shared handles, listener ports) and user-side protocol messages. That matters most in evasive configurations: Chrome 136+ ignores the `--remote-debugging-port` flag on default profiles (see `FALSE_POSITIVE_NOTES.md`), so a flag-only detector goes quiet while automation is live — while the handle walk still finds the pipe the driver and the browser share. That makes Glasshouse a detection-coverage validation tool, not just incident response. A plan for a scripted red-team test mode (scenario tiers + coverage scoring — plan only, not yet implemented) is in `REDTEAM_TEST_MODE_PLAN.md`.
+Defenders can compare a controlled browser-automation exercise with the
+memory evidence recovered afterwards. Glasshouse can surface shared handles,
+listeners and protocol-shaped records, but any connection to an actual action
+requires corroboration. The scripted scoring mode described in
+[the red-team plan](docs/REDTEAM_TEST_MODE_PLAN.md) remains a future idea.
 
 ## Quickstart
 
@@ -129,6 +133,22 @@ $pythonScripts = py -c "import sysconfig; print(sysconfig.get_path('scripts'))"
 & (Join-Path $pythonScripts "vol.exe") -p .\plugins -f .\mem.elf glasshouse.controlplane.ControlPlane --jsonl out.jsonl
 ```
 
+### Plain-English report
+
+After a Glasshouse JSONL run, generate a deterministic Markdown overview:
+
+```bash
+python tools/make_report.py ./out.jsonl --output ./report.md
+```
+
+Omit `--output` to print it to the terminal. The output file must not already
+exist. The report summarizes selected CDP methods, risk-label counts, handle
+and network rows, available coverage, and limitations, with PID/offset
+references. It does not copy free-form process names, URLs, input, cookies or
+details, and it does not use AI. It cannot establish scan completion, that
+requests succeeded, or that absent rows mean absent activity: examine the
+source JSONL and logs. Treat even the summary as potentially sensitive.
+
 No image handy:
 
 ```bash
@@ -142,13 +162,13 @@ py -m pytest -q    # synthetic tests, no image needed
 
 **Exercised on one Windows 11 image:** VAD walk, private/shared filtering, netscan correlation. EX-006 had 64 malformed/unreadable netscan objects and no recovered TCP debug listener; netscan evidence is inconclusive on that image.
 
-**Not covered:** Marionette, Juggler and WebKit message carving; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
+**Not covered:** Marionette, Juggler and WebKit message carving; socket-handle→port mapping; reconstructing overwritten records or reliably recovering paged-out bytes; proving which human acted.
 
 The tool finds possible evidence, not verdicts. A protocol-shaped record is not by itself proof of execution, and responses are not automatically attributed.
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Scope table](docs/SCOPE_TABLE.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [Remaining work](docs/internal/HUMAN_TASKS.md)
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Submission checklist](docs/SUBMISSION_CHECKLIST.md) · [Scope table](docs/SCOPE_TABLE.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [Remaining work](docs/internal/HUMAN_TASKS.md)
 
 ## Safety
 

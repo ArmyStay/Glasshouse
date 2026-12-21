@@ -1,8 +1,8 @@
 # Human Tasks — Everything You Need To Do, In Simple Steps
 
-This is the complete to-do list. Each step is one action. Do them in order.
-Everything here is work that only a person on a Windows machine (and with an
-email account) can do.
+This is a historical lab checklist. For the current submission priorities,
+see [SUBMISSION_CHECKLIST.md](../SUBMISSION_CHECKLIST.md); some older phases
+below predate the recorded EX-005 and EX-006 runs.
 
 **Where the project stands today:** EX-006 records a fresh positive run on the
 controlled Windows 11 VM with the current code. The default Glasshouse scan
@@ -166,7 +166,7 @@ explains everything in plain language.
    handle 0x2b4* — proof at the kernel level that the agent and the browser
    shared the debug pipe. (A shared anonymous pipe can also be a
    output-capture pipe; each row says which claim it is making. This feature
-   has never been tested on a real image before — this run is its first test.)
+   has been exercised in EX-006; transport interpretation remains qualified.)
 6. [ ] **Verify the canary (optional but recommended):** the run used
    `--canary-file`. Check `canary.match` rows in the JSONL: they show only
    salted digests and offsets, never the canary text. Anyone with the canary
@@ -273,8 +273,8 @@ feature PR if the calendar allows. In priority order:
 
 - Never publish the memory dump or anything from it. It is private evidence.
 - Never claim something works on Windows before a real Windows run says so.
-- Never present a listener, a process name, or a page effect as proof of an
-  action — only recovered protocol messages are proof.
+- Never present a listener, process name, page effect, or protocol-shaped
+  memory record alone as conclusive proof of an action.
 - Keep redaction on. `--no-redact` is for isolated labs only and refuses to
   run without `--confirm-no-redact`.
 - A "nothing found" result is honest output, not a failure — say what was

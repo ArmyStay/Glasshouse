@@ -1,7 +1,6 @@
 # Glasshouse — who controlled the browser, what it did, and what it saw
 
-*Contest write-up: motivation and why this should win. Keep this document
-tired-proof: read it top to bottom in ten minutes.*
+*Contest write-up: motivation, evidence, reproducibility, and limitations.*
 
 > **Scope — keep this the headline:** the core claim is CDP, Playwright and MCP
 > recovery from a Windows memory image. The Gecko/WebKit session
@@ -61,10 +60,9 @@ missing (crash before flush), deleted (routine rotation, or deliberate
 cleanup), or tampered with (that is often the point). And large classes of
 activity never reach a logger at all: a script driving a raw DevTools
 session, an extension holding the `debugger` permission, a post-compromise
-`Storage.getCookies` — none of these pass through the agent's task log. RAM
-is a second witness. It records what the controller and the browser actually
-said to each other, regardless of what anyone chose to write down. When the
-two witnesses disagree, that disagreement is itself evidence.
+`Storage.getCookies` — none of these pass through the agent's task log. RAM can serve as a second source of evidence. It may retain fragments of
+controller and browser messages, but those fragments can be incomplete,
+stale, or page-controlled. Compare them with independent evidence.
 
 ## The negative control and misses
 
@@ -118,15 +116,15 @@ occurred.
 ## Easy to run
 
 ```bash
-pip install volatility3
-cp -r plugins/glasshouse <volatility-plugins-dir>/
-vol -f mem.elf windows.glasshouse.ControlPlane --jsonl out.jsonl
+python -m pip install volatility3
+vol -p ./plugins -f ./mem.elf glasshouse.controlplane.ControlPlane --jsonl out.jsonl
 ```
 
 A judge should see output in minutes without a memory image at hand:
 
 ```bash
-pytest -q            # 100+ tests, under two seconds, no image needed
+python -m pip install -r requirements-dev.txt
+python -m pytest -q  # synthetic tests; no memory image needed
 ```
 
 Lab validation, not evidence: the spike can generate a high-entropy canary
@@ -170,8 +168,8 @@ evidence-finding, not verdict-finding.
   malformed/unreadable objects and no recovered TCP debug listener. The
   Linux process-memory report's 13 high-level Playwright calls were not
   reproduced by the local demo, which recovered 0/13.
-- A memory scan sees what is still resident. Overwritten, freed, compressed
-  or pagefile-resident bytes are reported **unreadable**, never "absent".
+- A memory scan sees what is still resident. Overwritten or freed records may be irretrievable; compressed or
+  pagefile-resident pages can be unreadable. Missing records do not prove absence.
   Timing reconstruction is best-effort: wall-clock times come only from
   records that carried them.
 - Redaction is on by default and can hide analyst-relevant context;
@@ -197,9 +195,8 @@ evidence-finding, not verdict-finding.
 
 ## Why it should win
 
-- **Creativity:** it targets a layer nobody else carves — the browser
-  automation control plane — and answers the question the field itself
-  flagged as unexamined: which click was the agent's.
+- **Creativity:** it focuses memory analysis on the browser automation
+  control plane, a useful complement to browser history and application logs.
 - **Usefulness:** agent incidents and CDP-based post-compromise tradecraft
   (cookie theft past App-Bound Encryption, fileless CDP reverse shells) make
   this an incident-response question today, not next year.
@@ -208,5 +205,5 @@ evidence-finding, not verdict-finding.
   kit, and a test suite that keeps every claim honest.
 - **Completeness:** plugin, docs, demo, negative control, sample workflow,
   and an honest limits section — including the things it cannot do.
-- **Clarity:** the recovered-evidence rows are the product. Ten minutes from
-  install to first output.
+- **Clarity:** recovered rows include provenance and explicit limitations;
+  runtime depends on the image, symbols, and scan scope.

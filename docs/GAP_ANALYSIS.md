@@ -1,5 +1,7 @@
 # Volatility Plugin Contest 2026 — gap analysis and entry plan
 
+> Historical planning document from 8 December 2026. For current results and submission priorities, use [validation notes](VALIDATION_REAL_MEMORY.md) and the [submission checklist](SUBMISSION_CHECKLIST.md).
+
 Prepared 8 Dec 2026. Deadline is 31 Dec 2026, so this is a 23-day build.
 
 ## 1. Contest facts (verified against the official page)

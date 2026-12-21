@@ -1,5 +1,7 @@
 # Run Report Template — paste this back after a Windows run
 
+> Use this template for future captures; completed experiment reports are linked from [validation notes](VALIDATION_REAL_MEMORY.md).
+
 Fill every field by hand from `results/run-<ts>/`. "Unknown" is an acceptable
 answer; a blank is not. Attach `verdict.json` and `SUMMARY.md` alongside.
 

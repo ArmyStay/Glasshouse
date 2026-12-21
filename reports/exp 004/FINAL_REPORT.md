@@ -1,5 +1,7 @@
 # EX-004: Cridex default-scope validation
 
+> Historical experiment record; commands, branch names and environment describe the run at that time. See [validation notes](../../docs/VALIDATION_REAL_MEMORY.md) for the current summary.
+
 ## Result
 
 The requested branch changes are present in the checked-out history: `c16e5bd` and `89a2f67` are ancestors of `HEAD` (`1e8bac0`); `origin/arena/6af40e93-glasshouse` points to `89a2f67`. The local branch is `main`, one commit ahead of `origin/main`.

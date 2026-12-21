@@ -13,7 +13,7 @@ and destination.
 |---|---|
 | `mem.elf` | VirtualBox ELF core (`VBoxManage debugvm "<vm>" dumpvmcore`), the demo capture |
 | `mem.elf.sha256` | Sidecar: SHA-256 of the raw core |
-| `mem.elf.xz` | Transfer archive (xz/7z; typically 25–40% of raw size) + its own SHA-256 |
+| Encrypted transfer archive | Encrypt the core with a suitable archive tool; record archive size and SHA-256 |
 | `run-<timestamp>/` | `SUMMARY.md`, `glasshouse.jsonl`, `glasshouse.log`, `guest-agent.log`, exact commands, OS/build/browser/Playwright/Volatility versions |
 | `canary.txt` | The planted canary file, for `--canary-file` digest verification |
 
@@ -24,8 +24,9 @@ download); the inner `mem.elf` hash is what the analysis run is anchored to.
 
 1. On the capture host, immediately after the dump:
    `Get-FileHash .\mem.elf -Algorithm SHA256 | Tee-Object mem.elf.sha256`.
-2. Compress (`7z a -t7z -m0=lzma2 mem.elf.7z mem.elf ...` or `xz -9`), then
-   hash the archive the same way and record both hashes in `SUMMARY.md`.
+2. Create an encrypted archive using a tool and password-sharing method agreed
+   with the organizer. Compression alone (including plain `xz`) is not
+   encryption. Hash the finished archive and record both hashes in `SUMMARY.md`.
 3. The **submission email quotes the archive SHA-256 in plain text**; the
    same values live in `SUMMARY.md` inside the archive.  A judge can verify
    the transfer before ever mounting the image.
@@ -47,15 +48,17 @@ the contest organiser only** — never publicly hosted, never in a PR or issue.
 - **Retention:** the sample stays access-controlled on our side (per
   `internal/HUMAN_TASKS.md`); it is deleted on request after judging.
 
-## Sanitisation checklist (before hashing)
+## Privacy review (before delivery)
 
-- Disposable VM from a clean snapshot; no real accounts, cookies, or personal
-  data in the guest — the canary page and dummy credentials only.
-- Guest hostname/user name generic (`win-lab`, `labuser`).
-- Demo runs only: the unlabelled `python.exe` agent, one negative-control
-  browsing capture (kept separate), no host-folder sharing of real data.
-- `SUMMARY.md` states what is synthetic so nothing is mistaken for a real
-  incident.
+- Review the capture environment and any available logs for personal data,
+  real accounts, cookies, shared-folder content and other sensitive material.
+  A memory image cannot be assumed clean just because the demo used dummy data.
+- EX-005 was not taken from a restored clean snapshot and used a non-generic
+  guest account. Document the actual capture conditions; do not describe an
+  existing image as clean or sanitized without supporting evidence.
+- Keep the negative-control image separate from the positive sample.
+- State which demo values are synthetic in `SUMMARY.md`, and get the
+  organizer's agreement before transferring any sensitive memory image.
 
 ## One-paragraph statement for the submission email / write-up
 

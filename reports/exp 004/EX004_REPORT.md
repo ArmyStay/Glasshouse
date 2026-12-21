@@ -1,5 +1,7 @@
 # EX-004 report: Cridex ControlPlane run
 
+> Historical compatibility record; see [validation notes](../../docs/VALIDATION_REAL_MEMORY.md) for the current submission evidence.
+
 ## Outcome
 
 The analysis completed successfully, but Cridex contains no active browser process. The default ControlPlane command exited 0 and emitted a single candidate-selection coverage row; it recovered no browser automation artifacts. A supplemental all-process scan also exited 0, scanned 23 MiB, and emitted a single scan-coverage row with no protocol artifacts.

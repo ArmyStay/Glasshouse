@@ -1,5 +1,7 @@
 # Red-Team Test Mode — Plan Only (not implemented)
 
+> This is a forward-looking design, not a claim about capabilities validated in the submission; see [validation notes](VALIDATION_REAL_MEMORY.md).
+
 > **Status: PLAN.** Nothing in this document is implemented. It exists so the
 > idea is designed before it is built, and so nothing here gets built before
 > the Windows validation run and the contest submission are done (feature
@@ -9,13 +11,13 @@
 
 Turn Glasshouse into the referee of the red/purple feedback loop for
 browser-automation abuse. A red team emulates an automation attack; Glasshouse
-reports what the memory image proves about it; the purple team compares that
+reports evidence the memory image may retain about it; the purple team compares that
 against what their defensive stack actually alerted on. The headline metric is
 the **evasion delta**: scenarios where Glasshouse recovers the activity but the
 defensive stack under test stayed quiet (e.g. flag-only detectors versus
 Chrome 136+ on a default profile).
 
-Glasshouse's role is the forensic oracle, not the attack framework. Scenarios
+Glasshouse's intended role is to surface forensic evidence, not to act as the attack framework or an oracle. Scenarios
 are small scripted lab exercises inside the isolated VM only.
 
 ## 2. What this does NOT need

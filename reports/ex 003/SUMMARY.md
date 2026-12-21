@@ -1,5 +1,7 @@
 # EX-003 report
 
+> Historical experiment record. For the current submission evidence, see [validation notes](../../docs/VALIDATION_REAL_MEMORY.md).
+
 - Capture method: WinPmem full physical memory (`GH-EX003.raw`)
 - Dump size: 4,831,838,208 bytes
 - Debug port: 9222

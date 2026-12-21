@@ -64,4 +64,4 @@ The guest `py -m pip install playwright` output said Playwright 1.66.0 was alrea
 
 ## Retained files
 
-The dump, JSONL, stdout/stderr, exit-code files, and hash text are local under `reports/exp 005/negative-control/` and ignored by Git. This report is the only EX-005 file intended for Git. No upload or external sharing was performed. A positive Playwright spike has not been run.
+The dump, JSONL, stdout/stderr, exit-code files, and hash text are local under `reports/exp 005/negative-control/` and ignored by Git. This report is the only EX-005 file intended for Git. At the time of EX-005, no upload or external sharing had been performed and a positive spike had not yet been run. The later [EX-006 report](../exp%20006/FINAL_REPORT.md) documents a positive capture.

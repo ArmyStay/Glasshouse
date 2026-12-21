@@ -1,5 +1,7 @@
 # CVE research: scope and limitations
 
+> This advisory snapshot provides optional context only; see [validation notes](VALIDATION_REAL_MEMORY.md) for the tested submission scope.
+
 Research checked 11 December 2026. The optional `--cve-context` feature uses a
 small curated offline snapshot and a Chrome process-image PE version, when
 recoverable. It reports a release comparison—not a complete vulnerability

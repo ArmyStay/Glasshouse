@@ -8,11 +8,11 @@ Page.navigate\0Input.insertText\0Runtime.evaluate\0Network.requestWillBeSent\0
 
 Those bytes are ordinary static strings. The scanner first looks for a quoted JSON `method`/Playwright API anchor, locates a containing object, decodes it as JSON, and asks the relevant parser to validate its message shape. A string-table hit without a well-formed enclosing record is rejected. This lowers false positives; it does not prove every accepted record is genuine or complete. Scanner `--stats` counts candidate anchors (including repeated observations in overlapping chunks), finder failures, parser rejections, and accepted hits per parser. These are diagnostic counts, not unique-message counts.
 
-## What the first Windows run is expected to get wrong
+## Interpretation and coverage considerations
 
-Naming expected failures in advance stops a bad run from reading as a broken
-tool. The first run is **expected** to show some of the following; each is a
-known limitation, not a regression:
+The following considerations help interpret results without treating an
+unobserved artifact as proof of absence. See the [validation notes](VALIDATION_REAL_MEMORY.md)
+for observed results and limitations on real images:
 
 - **Firefox is identified, not parsed:** `firefox.exe` is classified as a
   browser (`browser_unparsed:firefox`) and its automation *sessions* are

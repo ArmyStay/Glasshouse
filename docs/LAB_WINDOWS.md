@@ -69,7 +69,7 @@ Record the exact guest OS build, browser version, Node/Python version, Playwrigh
 
 ## 4. Acquire the VM image
 
-Power off the guest cleanly after the scenario unless the selected acquisition method requires it to remain running. From the host, locate `VBoxManage.exe` (commonly under `C:\Program Files\Oracle\VirtualBox`) and run:
+Keep the guest and demo processes running while capturing with `dumpvmcore`; power off only after the capture has completed. From the host, locate `VBoxManage.exe` (commonly under `C:\Program Files\Oracle\VirtualBox`) and run:
 
 ```powershell
 & "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" list vms
@@ -98,11 +98,11 @@ vol -p .\plugins --help | Select-String -Pattern "glasshouse"
 vol -p .\plugins -h glasshouse.controlplane.ControlPlane
 ```
 
-Then run a bounded scan and keep JSONL output outside the repository:
+Then run a default-scope scan and keep JSONL output outside the repository. `--max-region-mb` marks large regions; it is not a scan cap. To cap unique bytes per VAD, use `--max-scan-mb` and report the resulting coverage limitation:
 
 ```powershell
 vol -p .\plugins -f .\mem.elf glasshouse.controlplane.ControlPlane `
-  --scope auto --max-region-mb 128 --jsonl C:\Glasshouse\glasshouse-results.jsonl
+  --scope auto --max-scan-mb 128 --jsonl C:\Glasshouse\glasshouse-results.jsonl
 ```
 
 Use `--skip-net` while debugging parser/process scanning. Once that works, repeat without it to exercise the best-effort `netscan` attribution. The plugin is a prototype: test its exact options using `-h`, as Volatility command-line rendering can differ by release. Protect the JSONL file as sensitive evidence.
@@ -121,7 +121,7 @@ A successful validation report should include:
 
 ## 7. Clean up
 
-Keep the original image read-only and access-controlled. Store working copies separately. When no longer needed, securely remove the memory image, derived JSONL, VM snapshot, and any temporary files according to your data-handling policy. Never commit `.elf`, `.dmp`, `.vmem`, `.mem`, or JSONL evidence files; the repository `.gitignore` excludes common forms.
+Keep the original image read-only and access-controlled. Store working copies separately. When no longer needed, securely remove the memory image, derived JSONL, VM snapshot, and any temporary files according to your data-handling policy. Do not commit raw images or private evidence. The repository includes explicitly reviewed historical demo JSONL exceptions; review any derived output before sharing.
 
 ## Notes
 
