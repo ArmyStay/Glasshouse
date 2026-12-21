@@ -55,8 +55,9 @@ disagree, that disagreement is itself evidence.
    "read the cookies"). Those messages float through memory as text. The tool
    cuts out every such message it can find — even if it is damaged, split, or
    hidden inside another message.
-3. **Build a timeline.** All the messages from all the programs are merged
-   into one ordered list: *who did what, when*.
+3. **Order the evidence carefully.** Records with recovered wall-clock times
+   carry them; untimed records are ordered by process and memory offset. An
+   offset is a location, not an event time.
 4. **Say who is who.** For each action, the tool shows its evidence: which
    process, which memory location the message came from, and how sure it is.
 5. **Redact secrets.** Typed passwords and secret values are replaced with
@@ -102,19 +103,20 @@ is safe to show a class or put in a report.
   was fixed and given its own regression test (a test that stays forever to
   make sure the bug never returns).
 - The contest write-up (`docs/WRITEUP.md`), the sample-delivery plan
-  (`docs/SAMPLE_DELIVERY.md`), and the do-this checklist (`HUMAN_TASKS.md`)
+  (`docs/SAMPLE_DELIVERY.md`), and the do-this checklist (`internal/HUMAN_TASKS.md`)
   are ready.
 
 ## 7. What is left to do (the honest gap)
 
-**The key gap is end-to-end validation.** A user reports a partial run on
-the Windows XP Cridex image, but no browser-automation artifacts were
-demonstrated and compatibility issues remain. See
-[validation notes](VALIDATION_REAL_MEMORY.md). A controlled Windows browser
-and automation capture is still needed; the lab is scripted in `lab/spike.ps1`.
+**The key gap is breadth and delivery.** EX-006 demonstrates recovery from one
+controlled Windows 11 image; it does not establish support across Windows
+builds, and netscan was inconclusive on that capture. See
+[validation notes](VALIDATION_REAL_MEMORY.md). The Linux raw-process demo
+recovered 8/8 CDP commands and 0/13 high-level Playwright calls.
 
-After that: package the memory sample (with its SHA-256 fingerprint) and
-submit to the Volatility Plugin Contest before the deadline.
+The remaining submission work is to package a judge-safe memory sample, request
+and sign the ICLA, and submit to the Volatility Plugin Contest before the
+deadline.
 
 ## 8. The 2-minute script (say this out loud)
 
@@ -131,8 +133,8 @@ submit to the Volatility Plugin Contest before the deadline.
 > My tool reads that photograph and rebuilds the story: which program drove
 > the browser, which pages it opened, what it typed — with passwords hidden —
 > and whether requests like 'read the saved cookies' actually succeeded. It
-> proves connections at the kernel level: it can say *this exact program held
-> the line to the browser's debug channel*, not just 'someone was listening'.
+> can surface kernel handle evidence linking a controller and browser; each
+> transport claim still carries the limits shown in the run report.
 >
 > Two things make it trustworthy. First, when we ran it on ordinary,
 > innocent browsing, it reported **nothing** — it stays quiet when there is
@@ -140,8 +142,8 @@ submit to the Volatility Plugin Contest before the deadline.
 > from what it *guesses*, and says which is which.
 >
 > What's done: the tool, passing tests, several expert reviews with every
-> bug fixed, and the write-up. What remains: the final real-Windows test run
-> and submitting to the Volatility Plugin Contest."
+> bug fixed, and the write-up. What remains: broader Windows validation,
+> private sample delivery, and submitting to the Volatility Plugin Contest."
 
 ## 9. Questions you may be asked — simple answers
 

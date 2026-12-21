@@ -10,11 +10,25 @@ Glasshouse registered and ran. A `--scope all --stats` run scanned some process 
 
 The reported environment passed 173 synthetic tests; its exact repository revision was not established. These results do not establish end-to-end Windows validation. Next, rerun the command-line fix and use the new failure diagnostics (process source and parent layer/type) to inspect failing active and pool-scanned process objects before changing layer handling. A controlled modern Windows browser-automation image is still needed.
 
-This checkout does include a later controlled Windows EX-002 run with
-Volatility output and a 136-row JSONL, but the run predated the latest
-selection, provenance, timeline, and coverage changes. Its original VM core
-is not included here, so it has not been reproduced against the exact
-submitted revision.
+This checkout also includes EX-006, a fresh controlled Windows 11 run using
+the current code. Volatility read the 4,438,817,548-byte image; the default
+Glasshouse scan recovered one redacted `Input.insertText`, three
+`Storage.getCookies` rows, CDP navigation/screenshot records, and four shared
+named-pipe rows. The `node.exe` / headless Chrome pipe pairing is consistent
+with debug transport or a stdio capture harness, not conclusive by itself.
+The run emitted no sequence finding. Netscan was attempted but inconclusive:
+64 objects were malformed/unreadable and no TCP debug listener was recovered.
+See [`reports/exp 006/FINAL_REPORT.md`](../reports/exp%20006/FINAL_REPORT.md)
+for commands, exit codes, process tree, hashes, logs, and exact row counts.
+
+The EX-003 JSONL is a historical artifact whose `msedgewebview2` rows use
+the older `browser` role label; it predates the `embedded_browser` role
+split and should not be read as output from the current classifier.
+
+The original EX-002 core is still absent. Its recorded digest therefore cannot
+be independently verified from this checkout. Its 136-row JSONL is available;
+the summary records separate hashes for the CRLF working-tree bytes and LF
+Git-stored bytes.
 
 ## Earlier Linux process-memory report
 
@@ -55,9 +69,9 @@ The current implementation has a timestamp-supported `new_origin_after_sensitive
 
 ## Still unvalidated
 
-- The reported Cridex run is partial; a controlled Windows browser-automation image has not been analyzed end-to-end.
-- No VAD walk, Windows private/shared-region filtering, or full Volatility run has been validated end-to-end.
-- The `netscan` path has only stand-in unit tests; socket behavior in a real dump remains to be checked.
+- The reported Cridex run is partial and contains no browser; it does not validate browser recovery.
+- VAD and Windows private/shared-region paths were exercised in EX-006 on one image. Its process scan covered 129 MiB with zero reported unreadable bytes; this is selected-process scan coverage, not full physical-image coverage.
+- Netscan ran in EX-006 but was inconclusive: 64 malformed/unreadable objects and no recovered TCP debug listener.
 - The Linux results cannot be generalized automatically to Windows Chrome/Edge or real AI browser extensions.
 
-A controlled Windows VM experiment remains necessary before describing Glasshouse as validated for Windows memory forensics.
+The Windows result demonstrates recovery on this controlled image; it does not establish general Windows coverage or prove that unrecovered actions did not occur.

@@ -1,9 +1,10 @@
 # Glasshouse — Supported / Not-covered scope table
 
 > **Status honesty:** every capability below is implemented and covered by the
-> synthetic test suite. None of it is Windows-validated until the lab run in
-> [`HUMAN_TASKS.md`](../HUMAN_TASKS.md) produces `results/run-<ts>/verdict.json`.
-> Confidence numbers are pre-run values.
+> synthetic test suite. EX-006 exercises the Windows VAD, process selection,
+> and handle paths on one controlled Windows 11 image; it does not establish
+> general Windows coverage. See [`internal/HUMAN_TASKS.md`](internal/HUMAN_TASKS.md)
+> and [`EX-006`](../reports/exp%20006/FINAL_REPORT.md).
 
 ## Supported
 

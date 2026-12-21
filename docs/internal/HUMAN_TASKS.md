@@ -4,27 +4,31 @@ This is the complete to-do list. Each step is one action. Do them in order.
 Everything here is work that only a person on a Windows machine (and with an
 email account) can do.
 
-**Where the project stands today:** a user reports a partial run against the
-Windows XP Cridex image, with command-line, process-layer and network issues.
-No browser-automation artifacts were demonstrated. See
-[validation notes](docs/VALIDATION_REAL_MEMORY.md). A suitable demonstration
-memory sample is a **required submission artifact**.
+**Where the project stands today:** EX-006 records a fresh positive run on the
+controlled Windows 11 VM with the current code. The default Glasshouse scan
+recovered typed input, cookie-read CDP records, navigation, screenshots, and
+shared-pipe evidence. Netscan was inconclusive (64 malformed/unreadable
+objects), and no sequence finding or high-level Playwright API row was
+recovered. See [validation notes](../VALIDATION_REAL_MEMORY.md) and the
+[EX-006 report](../../reports/exp%20006/FINAL_REPORT.md). A judge-safe memory
+sample remains a **required submission artifact**; the local core must not be
+committed or publicly shared.
 
-**THE PLAN — read this before touching anything:**
+**Current priorities:**
 
-0. Before any further code: capture the **negative control** (a clean browser
-   image with no agent, stored with its image hash) so later selection changes
-   have a measured baseline. Then the Win10/11 positive run below.
+0. Preserve EX-006 outputs and the local image; prepare a sanitized, private
+   judge delivery only after reviewing its contents and arranging the ICLA.
+1. Rerun the negative control once against the current code from a clean VM
+   snapshot, then compare it with EX-006.
+2. Inspect the 64 malformed/unreadable netscan objects if time permits; do not
+   describe the missing listener as a clean negative.
+3. Treat Cridex compatibility and broader Windows build coverage as follow-up
+   work; Cridex is not a browser-automation sample.
 
-1. Verify the tested checkout, then rerun the command-line fix on Cridex.
-2. Inspect process-layer types for failing active and pool-scanned processes.
-3. Run the controlled Windows automation lab: `lab/check.ps1`, then
-   `lab/spike.ps1` (positive run), then the negative run (Phase 4).
-
-The go/no-go is concrete: if the first run recovers a Playwright fill and a
-`Storage.getCookies` from the Windows core, you have a submission. If it
-recovers **nothing**, you need three weeks of parser work — not three weeks
-of new features — and you would rather learn that this week.
+The go/no-go was met on one controlled Windows image: Glasshouse recovered
+a redacted typed-input row and cookie-read CDP records. That is a positive
+example, not general validation across Windows builds. No sequence finding
+was emitted, and no high-level Playwright API rows were recovered.
 
 **Deadline:** 31 December 2026 — plan to submit around **21–24 December**,
 not on the last day.

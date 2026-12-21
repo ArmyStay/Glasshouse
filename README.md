@@ -26,11 +26,13 @@ EX-002 captured a controlled Playwright session in the Windows 11 VM. These five
 | 4020 `node.exe` | `Runtime.evaluate` (count 3; script redacted) | medium | `0x3e6827b9ee` |
 | 4020 `node.exe` | `Page.captureScreenshot` (count 3) | medium | `0x176fd64c23e` |
 
-Offsets identify locations in process memory; they do not establish event order. Untimed rows are left without `datetime` and sorted by process ID and offset. The capture recovered typed input and a cookie read; it did not recover a TCP debug listener. See the [EX-002 summary](reports/ex%20002/SUMMARY.md) and the limits in [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
+Offsets identify locations in process memory; they do not establish event order. Untimed rows are left without `datetime` and sorted by process ID and offset. The capture recovered typed input and a cookie read; it did not recover a TCP debug listener. See the [EX-002 summary](reports/ex%20002/SUMMARY.md) and `VALIDATION_REAL_MEMORY.md`.
 
-This capture recovered CDP commands, input, cookie reads, and handle evidence; it recovered zero Playwright records, zero listeners, and zero sequence findings. The Windows and Linux captures above predate the submitted code changes; rerun them before making stronger validation claims.
+EX-006 is a fresh Windows 11 run against the current code. It recovered one redacted `Input.insertText`, three `Storage.getCookies` rows, navigation and screenshot CDP records, and four shared-handle rows. Two rows connect `node.exe` PID 1524 with headless Chrome PID 8392 through named pipes. The parser says these are consistent with Chrome debug transport **or a stdio capture harness**, so the handles alone are not conclusive. No sequence finding was emitted. Netscan is inconclusive: 64 objects were malformed or unreadable and no TCP debug listener was recovered. See the [EX-006 report](reports/exp%20006/FINAL_REPORT.md).
 
-The EX-002 136-row JSONL is checked in at [results.jsonl](reports/ex%20002/results.jsonl) with SHA-256 `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b`. Its original VM core/dump is not included, so a repeat from the original core is still pending.
+The Linux raw-process demo recovered **8/8 CDP commands and 0/13 high-level Playwright calls**. That run exercises the framework-neutral scanner over selected process heaps, not Volatility Windows process discovery. EX-002 is older and predates the current code. Its JSONL is 136 rows; the original core is absent from the checkout, so its recorded core hash cannot be independently verified here.
+
+The EX-002 136-row JSONL is checked in at [results.jsonl](reports/ex%20002/results.jsonl) The published SHA-256 is for its CRLF working-tree bytes: `e4c82834b5eb0b35282df5b82c90923267feb2cdc050037c7611d0e949d13c4b` (142,665 bytes). The Git-stored LF blob is 142,529 bytes and hashes to `6cce8b9daa53bcdea110aa06623d8d4e1e58051f97c1897abf2b752d3e5c69b7`. Its original VM core/dump is not included, so a repeat from the original core is still pending.
 
 ## The problem
 
@@ -70,8 +72,9 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
   cannot starve the other parsers, but a parser's own spray can. Dropped anchor
   counts, unparsed bytes and resume offsets are reported in warnings, `--stats`
   and the JSONL coverage record; a negative result is not proof of absence.
-- VAD mapping gaps are virtual address-space estimates and are excluded from
-  physical scan-coverage totals. They are not a committed-byte denominator.
+- Earlier VAD gap totals in EX-005 were unreliable and should not be read as
+  physical scan coverage. Mapping gaps are virtual address-space estimates and
+  are excluded from the current scanned-byte totals.
   Pool-scanned processes whose VADs fall outside user space are skipped and
   warned about (possible `DirectoryTableBase` reuse) rather than trusted.
 - Inside a browser, RWX pages are ordinary V8 JIT and are recorded as
@@ -82,7 +85,7 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
   small and capped.
 - Origins are compared by public-suffix registrable domain. Private-suffix
   preview hosts (for example two `*.vercel.app` deployments) therefore count
-  as different sites; the apex comparison planned in [DEPTH_PLAN](docs/DEPTH_PLAN.md)
+  as different sites; the apex comparison planned in `DEPTH_PLAN.md`
   is not implemented.
 - BiDi command/event/response shapes have synthetic coverage, not real-image
   validation; binary CBOR transport is not carved. CBOR switch detection is a
@@ -92,7 +95,7 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 
 ## Use case: red/purple detection-coverage validation
 
-Red teams are building adversary-emulation tiers around `browser-use`-style agents and measuring which defenses catch them. Glasshouse gives the blue side a forensic answer: after an emulated session, the memory image shows what the control plane actually left behind — kernel-side evidence (shared handles, listener ports) and user-side protocol messages. That matters most in evasive configurations: Chrome 136+ ignores the `--remote-debugging-port` flag on default profiles (see [FALSE_POSITIVE_NOTES](docs/FALSE_POSITIVE_NOTES.md)), so a flag-only detector goes quiet while automation is live — while the handle walk still finds the pipe the driver and the browser share. That makes Glasshouse a detection-coverage validation tool, not just incident response. A plan for a scripted red-team test mode (scenario tiers + coverage scoring — plan only, not yet implemented) is in [REDTEAM_TEST_MODE_PLAN](docs/REDTEAM_TEST_MODE_PLAN.md).
+Red teams are building adversary-emulation tiers around `browser-use`-style agents and measuring which defenses catch them. Glasshouse gives the blue side a forensic answer: after an emulated session, the memory image shows what the control plane actually left behind — kernel-side evidence (shared handles, listener ports) and user-side protocol messages. That matters most in evasive configurations: Chrome 136+ ignores the `--remote-debugging-port` flag on default profiles (see `FALSE_POSITIVE_NOTES.md`), so a flag-only detector goes quiet while automation is live — while the handle walk still finds the pipe the driver and the browser share. That makes Glasshouse a detection-coverage validation tool, not just incident response. A plan for a scripted red-team test mode (scenario tiers + coverage scoring — plan only, not yet implemented) is in `REDTEAM_TEST_MODE_PLAN.md`.
 
 ## Quickstart
 
@@ -112,7 +115,7 @@ This lists active processes plus `psscan` candidates when `--dead-processes`
 is enabled (the default), using image names only. Command lines, handle
 correlation, and memory scanning are not attempted, so selection is provisional.
 Add `--cve-context` to a normal scan for the limited
-offline advisory context described in [CVE research](docs/CVE_RESEARCH.md).
+offline advisory context described in `CVE_RESEARCH.md`.
 
 (If you copy the package under `volatility3/plugins/windows/` instead, the
 plugin name becomes `windows.glasshouse.ControlPlane`; that is a footnote, not
@@ -137,7 +140,7 @@ py -m pytest -q    # synthetic tests, no image needed
 
 **Implemented and tested:** CDP/Playwright/MCP/BiDi recovery, redaction, provenance, handle-based transport matching.
 
-**Implemented but unvalidated on real RAM:** VAD walk, private/shared filtering, netscan correlation.
+**Exercised on one Windows 11 image:** VAD walk, private/shared filtering, netscan correlation. EX-006 had 64 malformed/unreadable netscan objects and no recovered TCP debug listener; netscan evidence is inconclusive on that image.
 
 **Not covered:** Marionette, Juggler and WebKit message carving; socket-handle→port mapping; recovering overwritten or paged-out bytes (reported unreadable, never "absent"); proving which human acted.
 
@@ -145,7 +148,7 @@ The tool finds possible evidence, not verdicts. A protocol-shaped record is not 
 
 ## Documentation
 
-[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Gap analysis](docs/GAP_ANALYSIS.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [False positives](docs/FALSE_POSITIVE_NOTES.md) · [CVE research](docs/CVE_RESEARCH.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Remaining work](HUMAN_TASKS.md) · [Red-team test mode plan](docs/REDTEAM_TEST_MODE_PLAN.md) (plan only) · [Scope table](docs/SCOPE_TABLE.md) · [Depth plan](docs/DEPTH_PLAN.md) (post-run, gated)
+[Write-up](docs/WRITEUP.md) · [Plain-language explainer](docs/EXPLAINER.md) · [Validation notes](docs/VALIDATION_REAL_MEMORY.md) · [Windows lab](docs/LAB_WINDOWS.md) · [Sample delivery](docs/SAMPLE_DELIVERY.md) · [Scope table](docs/SCOPE_TABLE.md) · [Sequence rules](docs/SEQUENCE_RULES.md) · [Remaining work](docs/internal/HUMAN_TASKS.md)
 
 ## Safety
 

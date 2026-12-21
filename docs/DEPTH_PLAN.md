@@ -94,7 +94,7 @@ address only finds **duplicated/inherited** handles. Anonymous pipe ends are
 two different `_FILE_OBJECT`s, so the object-address join cannot see them at
 all today.
 
-**Verify before building** (lab task in `HUMAN_TASKS.md`): in the VM,
+**Verify before building** (lab task in `internal/HUMAN_TASKS.md`): in the VM,
 `CreatePipe`, hold both ends, dump, and check whether the two file objects
 share `FsContext2`. If yes — the join is a four-line comparison. If no — fall
 back to `_OBJECT_HEADER.NameInformation` (both ends of a `CreatePipe` pipe
