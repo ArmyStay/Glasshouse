@@ -105,9 +105,9 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
     """Aggregate per-process scanner stats into one scan-coverage summary.
 
     Returns ``{"scanned": bytes, "unreadable": bytes, "by_reason": {...}}``.
-    ``unreadable`` is the sum of the per-reason counters: read failures
-    classified by :func:`classify_unreadable` plus VAD ranges the layer would
-    not map (counted as ``unmapped``).
+    ``unreadable`` counts scanner read failures classified by
+    :func:`classify_unreadable`. Virtual-address gaps from VAD enumeration
+    are intentionally omitted: they are not measured physical dump bytes.
     """
     totals = {"scanned": 0, "unreadable": 0, "by_reason": {}}
     for stats in scan_stats or ():
@@ -122,14 +122,13 @@ def coverage_summary(scan_stats: Iterable[dict]) -> dict:
                 + int(stats["bytes_unscanned_after_anchor_budget"])
             )
         for reason, count in (stats.get("bytes_unreadable_by_reason") or {}).items():
+            # Legacy runs attached virtual-address-space gaps to unreadable
+            # bytes. They are not physical dump read failures and are not
+            # comparable to bytes scanned.
+            if reason == "mapping_gap_unknown":
+                continue
             totals["by_reason"][reason] = totals["by_reason"].get(reason, 0) + int(count)
-        reserved = int(stats.get("bytes_reserved_uncommitted", 0) or 0)
-        if reserved:
-            # Reserved-but-uncommitted address space (zero VAD commit charge)
-            # cannot hold data: report it apart from every unreadable bucket.
-            totals["reserved_uncommitted"] = totals.get("reserved_uncommitted", 0) + reserved
-    totals["unreadable"] = sum(count for reason, count in totals["by_reason"].items()
-                               if reason != "mapping_gap_unknown")
+    totals["unreadable"] = sum(totals["by_reason"].values())
     return totals
 
 
@@ -138,7 +137,7 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
 
     Returns None when nothing was scanned; otherwise carries the human line
     (``scanned 412 MiB; 88 MiB unreadable (paged-out 61, transition 19,
-    unmapped 8)``) plus structured bytes for ``verdict.json``.
+    unmapped 8)``) plus scanner read counts for ``verdict.json``.
     """
     stats = list(scan_stats or ())
     if not stats:
@@ -148,13 +147,9 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
     reasons = ", ".join(f"{name} {count / mib:.0f}"
                         for name, count in sorted(totals["by_reason"].items())
                         if name != "mapping_gap_unknown") or "no classified unreadable pages"
-    gap = totals["by_reason"].get("mapping_gap_unknown", 0)
-    reserved = totals.get("reserved_uncommitted", 0)
     return {
         "detail": (f"scanned {totals['scanned'] / mib:.0f} MiB; "
                    f"{totals['unreadable'] / mib:.0f} MiB unreadable ({reasons})"
-                   + (f"; {gap / mib:.0f} MiB unclassified mapping gaps (may include reserved space)" if gap else "")
-                   + (f"; {reserved / mib:.0f} MiB reserved but never committed (cannot contain data)" if reserved else "")
                    + (f"; scan truncated in {totals['truncated_regions']} region(s)" if totals.get("truncated_regions") else "")
                    + (f"; {totals['bytes_unscanned_after_anchor_budget'] / mib:.0f} MiB unparsed after the per-parser anchor budget"
                       if totals.get("bytes_unscanned_after_anchor_budget") else "")),
@@ -162,11 +157,8 @@ def coverage_record(scan_stats: Iterable[dict]) -> Optional[dict]:
         "anchor_budget_exhausted": bool(totals.get("anchor_budget_exhausted", False)),
         "bytes_unscanned_after_anchor_budget": totals.get("bytes_unscanned_after_anchor_budget", 0),
         "unreadable_bytes": totals["unreadable"],
-        "reserved_uncommitted_bytes": totals.get("reserved_uncommitted", 0),
         "by_reason": dict(totals["by_reason"]),
         "truncated_regions": totals.get("truncated_regions", 0),
-        "vad_commit_charge_bytes": sum(int(x.get("vad_commit_charge_bytes", 0)) for x in stats),
-        "vad_commit_unknown_vads": sum(int(x.get("vad_commit_unknown_vads", 0)) for x in stats),
     }
 
 

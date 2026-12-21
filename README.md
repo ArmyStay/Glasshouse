@@ -14,7 +14,19 @@ Submission for the [14th Annual Volatility Plugin Contest](https://volatilityfou
 
 </div>
 
-> **Status: prototype, not yet end-to-end validated.** A user reports a first Glasshouse run on the Windows XP SP3 Cridex image: some process memory was scanned, but command-line, process-layer and network compatibility issues remain. No browser-automation artifacts were demonstrated. The cause of the empty default-scope run remains unconfirmed; the selection fixes have not been rerun on that image. The image and raw output are not in this checkout; see [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
+## Recovered rows from a real Windows VM capture
+
+EX-002 captured a controlled Playwright session in the Windows 11 VM. These five rows come from its `results.jsonl` (run `run-20261215-192110`):
+
+| PID / process | Recovered row | Risk | Offset |
+|---|---|---:|---:|
+| 4020 `node.exe` | `Page.navigate` → `http://10.0.2.2:8765/` | low | `0x2c9c1648660` |
+| 4020 `node.exe` | `Input.insertText` → `[REDACTED:typed-input len=47]` | medium | `0x313e6490e00` |
+| 4020 `node.exe` | `Storage.getCookies` (count 3) | high | `0x176fd643c5e` |
+| 4020 `node.exe` | `Runtime.evaluate` (count 3; script redacted) | medium | `0x3e6827b9ee` |
+| 4020 `node.exe` | `Page.captureScreenshot` (count 3) | medium | `0x176fd64c23e` |
+
+Offsets identify locations in process memory; they do not establish event order. Untimed rows are left without `datetime` and sorted by process ID and offset. The capture recovered typed input and a cookie read; it did not recover a TCP debug listener. See the [EX-002 summary](reports/ex%20002/SUMMARY.md) and the limits in [VALIDATION_REAL_MEMORY.md](docs/VALIDATION_REAL_MEMORY.md).
 
 ## The problem
 
@@ -30,9 +42,9 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
 - Pairs response outcomes **only where the handle walk proved the transport**: a shared debug pipe is independent evidence, so a denied command shows `outcome=error` and does not complete a rule sequence. Responses from processes without that evidence stay flagged `response_transport_unverified`.
 - Populates each record's **`corroboration`** list from independent layers (kernel handle, socket, protocol, VAD section, canary) for the same process, and derives a small confidence increment from the agreement instead of a hand-assigned guess.
 - Keeps **per-hit provenance** (offset, VAD region, private vs file-backed, protection) and redacts secrets by default.
-- Emits a readable table or Timesketch-compatible JSONL.
+- Emits a readable table or Timesketch-shaped JSONL with message fields; only recovered wall-clock event times receive `datetime`.
 
-## Important prototype limitations after parser review
+## Interpretation limits
 
 - Recovered Playwright lifecycle records can link frames/pages to a browser
   context when their parents are unambiguous; missing or stale records can
@@ -54,8 +66,8 @@ An agent logs in, reads a cookie, and leaves. Its log says three boring things. 
   cannot starve the other parsers, but a parser's own spray can. Dropped anchor
   counts, unparsed bytes and resume offsets are reported in warnings, `--stats`
   and the JSONL coverage record; a negative result is not proof of absence.
-- VAD mapping gaps are labelled unknown: they can include reserved space,
-  paged-out memory and other states. They are not a committed-byte denominator.
+- VAD mapping gaps are virtual address-space estimates and are excluded from
+  physical scan-coverage totals. They are not a committed-byte denominator.
   Pool-scanned processes whose VADs fall outside user space are skipped and
   warned about (possible `DirectoryTableBase` reuse) rather than trusted.
 - Inside a browser, RWX pages are ordinary V8 JIT and are recorded as
@@ -92,9 +104,10 @@ vol -p ./plugins -f ./mem.elf glasshouse.controlplane.ControlPlane --jsonl out.j
 ```
 
 To inspect selection without process-memory scanning, add `--list-processes`.
-This lists active processes using image names only; command lines, handle
-correlation, pool-scanned processes and memory scanning are not attempted, so
-selection is provisional. Add `--cve-context` to a normal scan for the limited
+This lists active processes plus `psscan` candidates when `--dead-processes`
+is enabled (the default), using image names only. Command lines, handle
+correlation, and memory scanning are not attempted, so selection is provisional.
+Add `--cve-context` to a normal scan for the limited
 offline advisory context described in [CVE research](docs/CVE_RESEARCH.md).
 
 (If you copy the package under `volatility3/plugins/windows/` instead, the

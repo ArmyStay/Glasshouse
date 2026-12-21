@@ -8,9 +8,10 @@ import re
 BROWSER_NAMES = frozenset({
     "chrome.exe", "msedge.exe", "brave.exe", "opera.exe", "opera_gx.exe",
     "vivaldi.exe", "chromium.exe", "firefox.exe", "iexplore.exe", "iexplore", "comet.exe", "atlas.exe",
-    "msedgewebview2.exe", "electron.exe", "headless_shell.exe",
+    "edge.exe", "microsoftedge.exe", "electron.exe", "headless_shell.exe",
     "chrome-headless-shell.exe", "chromium-headless-shell.exe",
 })
+EMBEDDED_BROWSER_NAMES = frozenset({"msedgewebview2", "msedgewebview2.exe"})
 RUNTIME_NAMES = frozenset({
     "node.exe", "python.exe", "pythonw.exe", "py.exe", "powershell.exe",
     "pwsh.exe", "java.exe", "javaw.exe", "ruby.exe", "deno.exe", "bun.exe",
@@ -70,7 +71,7 @@ def derive_child_signals(children: "Iterable[Tuple[str, str]]") -> List[str]:
                     signals.append("child_marker:cdp")
             elif marker in child_command and "child_marker:" + marker not in signals:
                 signals.append("child_marker:" + marker)
-    return signals
+    return list(dict.fromkeys(signals))
 
 
 @dataclass(frozen=True)
@@ -117,9 +118,16 @@ def classify_process(
     parent_image = (parent_name or "").lower().rsplit("\\", 1)[-1]
     lower = (command or "").lower()
     evidence: List[str] = []
-    is_browser = image in BROWSER_NAMES or cmd_image in BROWSER_NAMES
+    is_embedded_browser = image in EMBEDDED_BROWSER_NAMES or cmd_image in EMBEDDED_BROWSER_NAMES
+    is_browser = (
+        image in BROWSER_NAMES
+        or cmd_image in BROWSER_NAMES
+        or cmd_image in EMBEDDED_BROWSER_NAMES
+    )
     is_firefox = image == "firefox.exe" or cmd_image == "firefox.exe"
     is_runtime = image in RUNTIME_NAMES or cmd_image in RUNTIME_NAMES
+    if is_embedded_browser:
+        evidence.append("embedded_browser_image_name")
     if is_browser:
         evidence.append("browser_image_name")
         if is_firefox:
@@ -181,6 +189,12 @@ def classify_process(
 
     if is_browser:
         role = "browser"
+    elif is_embedded_browser:
+        # Windows widgets use WebView2 extensively. Its image name alone is
+        # not evidence that the user drove a browser, so auto scope leaves it
+        # out unless command, parent, child, or kernel evidence ties it to
+        # automation. Explicit browser scope can still inventory it.
+        role = "embedded_browser"
     elif is_runtime and (markers or parent_is_browser or child_signals or kernel_signals):
         role = "controller"
     elif markers or has_debug_arg or kernel_signals:
@@ -198,11 +212,12 @@ def classify_process(
     if scope == "all":
         selected = True
     elif scope == "browsers":
-        selected = role == "browser"
+        selected = role in ("browser", "embedded_browser")
     elif scope == "controllers":
         selected = (role in ("controller", "uncertain") and bool(markers or has_debug_arg or parent_is_browser or child_selected or kernel_selected)) or parent_runtime_controller
     else:
-        selected = role in ("browser", "controller", "uncertain") and bool(
+        selected = role in ("browser", "controller", "uncertain", "embedded_browser") and bool(
             markers or has_debug_arg or role == "browser" or parent_is_browser or parent_runtime_controller or child_selected or "child_is_browser" in child_signals or kernel_selected
         )
+    evidence = list(dict.fromkeys(evidence))
     return ProcessClassification(role, selected, evidence)

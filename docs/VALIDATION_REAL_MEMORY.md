@@ -4,7 +4,7 @@
 
 ## First Windows image run: Cridex
 
-A reported run used the 512 MB Windows XP SP3 32-bit Cridex image with Volatility 3 2.28.2. The image is not a purpose-built browser-automation sample. `windows.info`, `windows.pslist`, and standalone `windows.cmdline` worked; `windows.info` also reported a missing VMEM metadata warning.
+A reported run used the 512 MiB Windows XP SP3 32-bit Cridex image with Volatility 3 2.28.2. The image is not a purpose-built browser-automation sample. `windows.info`, `windows.pslist`, and standalone `windows.cmdline` worked; `windows.info` also reported a missing VMEM metadata warning.
 
 Glasshouse registered and ran. A `--scope all --stats` run scanned some process memory (for example, about 6.6 MB for explorer.exe), while some process-layer attempts failed with `TypeError`. Command-line lookups reported `SymbolError`. The plugin now passes the kernel symbol-table name instead of the kernel module name; this change has a synthetic regression test but has **not yet been retested on Cridex**. XP `netscan` correlation was skipped after `NotImplementedError`. An earlier default-scope run produced an empty JSONL file; its cause has not been established. No browser-automation artifacts were demonstrated.
 
@@ -22,9 +22,9 @@ Reported results from the initial code under test:
 
 | Process dump | Approx. size | Reported recovery |
 |---|---:|---|
-| Raw CDP attacker client | 7 MB | 8 of 8 commands; 14 total hits including events |
-| Playwright Node driver | 121 MB | 13 distinct API calls with wall-clock times and source locations; repeated hits de-duplicated |
-| Browser / renderer | about 220 MB each | No controller commands; a few browser events and a static JSON-like template |
+| Raw CDP attacker client | 7 MiB | 8 of 8 commands; 14 total hits including events |
+| Playwright Node driver | 121 MiB | 13 distinct API calls with wall-clock times and source locations; repeated hits de-duplicated |
+| Browser / renderer | about 220 MiB each | No controller commands; a few browser events and a static JSON-like template |
 
 The report also describes fixes tested against the same Linux dumps in a **separate working copy**: all 8 CDP commands and 13 Playwright calls remained recoverable, and nested Playwright CDP payloads were no longer counted as standalone CDP events. Those reported post-fix counts and results belong to that separate revision; they are not a claim that this checkout has been rerun against those dumps.
 

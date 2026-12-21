@@ -1,0 +1,6008 @@
+{
+  "url": "http://127.0.0.1:35095/",
+  "browser": "Playwright Chromium",
+  "pids": [
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "dump": "playwright-controller.raw.gz",
+      "raw_bytes": 162406400,
+      "hits": 454,
+      "stats": {
+        "bytes_scanned": 162406400,
+        "bytes_read_errors": 0,
+        "hits_by_parser": {
+          "cdp": 267,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 187,
+          "mcp": 0
+        },
+        "candidate_anchors": {
+          "cdp": 269,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 187,
+          "mcp": 0
+        },
+        "rejected_candidates": {
+          "cdp": 2,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 0,
+          "mcp": 0
+        }
+      }
+    },
+    {
+      "pid": 10268,
+      "process": "chromium-browser",
+      "dump": "chromium-browser.raw.gz",
+      "raw_bytes": 259969024,
+      "hits": 3,
+      "stats": {
+        "bytes_scanned": 259969024,
+        "bytes_read_errors": 0,
+        "hits_by_parser": {
+          "cdp": 3,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 0,
+          "mcp": 0
+        },
+        "candidate_anchors": {
+          "cdp": 3,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 0,
+          "mcp": 0
+        },
+        "rejected_candidates": {
+          "cdp": 0,
+          "playwright": 0,
+          "playwright_lifecycle": 0,
+          "bidi": 0,
+          "cdp_response": 0,
+          "mcp": 0
+        }
+      }
+    }
+  ],
+  "expected_cdp_commands": [
+    "Page.enable",
+    "Runtime.enable",
+    "Network.enable",
+    "Runtime.evaluate",
+    "Storage.getCookies",
+    "Browser.getVersion",
+    "Page.captureScreenshot",
+    "Page.navigate"
+  ],
+  "recovered_cdp_commands": [
+    "Browser.getVersion",
+    "Network.enable",
+    "Page.captureScreenshot",
+    "Page.enable",
+    "Page.navigate",
+    "Runtime.enable",
+    "Runtime.evaluate",
+    "Storage.getCookies"
+  ],
+  "cdp_recovered": "8/8",
+  "expected_playwright_calls": [
+    "Browser.newContext",
+    "BrowserContext.newPage",
+    "Page.goto",
+    "Page.locator",
+    "Locator.fill",
+    "Locator.click",
+    "Locator.innerText",
+    "Page.title",
+    "BrowserContext.addCookies",
+    "BrowserContext.cookies",
+    "BrowserContext.newCDPSession",
+    "Page.screenshot",
+    "BrowserContext.close"
+  ],
+  "recovered_playwright_calls": [],
+  "playwright_recovered": "0/13",
+  "rows": [
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "page",
+      "offset": 352880120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352880576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352880672
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352881344
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352881712
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352882072
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 352882336
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 352883248
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 352884184
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 352884944
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352886408
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352886512
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352886736
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352886840
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 352886936
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353573792
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353574240
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353576861
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353577083
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353577314
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353577534
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353577766
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353581904
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353582163
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 353582320
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 353584752
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 353585696
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 353586880
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353599888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353604144
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353622784
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353622992
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 353623097
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353624432
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353625216
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353626512
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353626633
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353628016
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353628218
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353628529
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353629616
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353630768
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353630984
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353631104
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353631416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "browser",
+      "offset": 353635584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "page",
+      "offset": 353635848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353636328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353637576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 353637840
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353641616
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353641861
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353642087
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353651120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353651235
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 353651455
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "page",
+      "offset": 353661296
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "page",
+      "offset": 354562384
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354564288
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354564664
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "browser",
+      "offset": 354568432
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354577392
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354577552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354578144
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354578403
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354578662
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354578803
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 354579040
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 354580064
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 354581088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 354581843
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 354585984
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 354587261
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354588560
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354588774
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354589328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354589449
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354589712
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354589806
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354589920
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354590122
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354590433
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354590811
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354591013
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354591324
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354612672
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354612787
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613007
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613128
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613243
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613384
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613536
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354613780
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354614005
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354618800
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 354618905
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354619648
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Cookie,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 354620288
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Cookie,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 354621588
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354633968
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354634111
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 354636688
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Cookie,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 354637624
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 354638928
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 354639688
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641152
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641256
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641360
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641688
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641792
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354641888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354642096
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354642896
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354643016
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354643136
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354643680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 354653104
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 354653209
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354740287
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352879704
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352879992
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880016
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880096
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880432
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880504
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880816
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352880888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352881640
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 352886224
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353383632
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353385296
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353572640
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353572706
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353574381
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353575456
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353576176
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353576336
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353576793
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353577992
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353590544
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600180
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600249
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600334
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600403
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600472
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353600541
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353601456
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353601525
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353604501
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353622368
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353631224
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353631664
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353631856
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632032
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632264
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632472
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632608
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632800
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632872
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353632944
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633376
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633736
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633840
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353633912
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634048
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634184
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634360
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634432
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634504
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634688
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634760
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353634832
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353635144
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353635280
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353635304
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353636256
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353636704
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353636776
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353636912
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353637240
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353639792
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353640112
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353642416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353644144
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353644784
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353645008
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353645248
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353645616
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353646144
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353652240
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353652512
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353653936
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353654016
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353654368
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353655008
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353655552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353655700
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353655872
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353657168
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353657328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 353668720
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354562790
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354564208
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354564975
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354566704
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354568696
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354569728
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354569797
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354570592
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354571392
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354571552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354572272
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354574496
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354575008
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354575216
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354575760
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354583152
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354583696
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354585392
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354585648
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354592672
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354593008
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354612080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354624176
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354635920
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354640968
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354642312
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354643384
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354643576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354643824
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354652224
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354652928
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354655520
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 354721072
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 339184463832
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.releaseObject",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 339184485112
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 339184501520
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.releaseObject",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 339184549664
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 339184475232
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 339184512408
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 339184513016
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 339184594168
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.disposeBrowserContext",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 3222560243640
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 3222560247384
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.detachedFromTarget",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 3222560248064
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 3222560291272
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Cookie,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 5744835702120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Cookie,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 5744835703960
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 5744835720464
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 5744835721760
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 5744835735696
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 5744835737512
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.getLayoutMetrics",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835892576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835899760
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835908064
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835917040
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835922040
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 5744835922680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 5744835941856
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 5744835942496
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 5744835771320
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Storage.getCookies",
+      "kind": "read_cookies",
+      "risk": "high",
+      "flags": [
+        "cookie_read"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 15184257633096
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachToBrowserTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 15184257715208
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "browser",
+      "offset": 15184257724544
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 15184257739864
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "page",
+      "offset": 15184257745208
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 15184257827888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 15184257642088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 15184257725344
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 15184257746152
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 15184257836400
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Browser.getVersion",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 24527335883976
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.captureScreenshot",
+      "kind": "screenshot",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 24527335946560
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.navigate",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 24527336047328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 24527336055136
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 24527336055936
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 24527336056736
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 24527336057416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 24527336075320
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 24527336094576
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 24527335891744
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 24527335955072
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434145720
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434146352
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434156824
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434157568
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434158416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434159336
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434160080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434160928
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434183088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434183840
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.captureScreenshot",
+      "kind": "screenshot",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 36405434221784
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434227808
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434228464
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434239304
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434239960
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434240720
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434241376
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434242032
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434242712
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434271264
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434272048
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 36405434272808
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.evaluate",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 36405434337704
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 36405434372296
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 36405434211720
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 36405434281088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 36405434363392
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 36405434382272
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142415824
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 38285142424344
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 38285142425256
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142496352
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.evaluate",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 38285142559656
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Storage.getCookies",
+      "kind": "read_cookies",
+      "risk": "high",
+      "flags": [
+        "cookie_read"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 38285142621912
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142426104
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142505320
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142567464
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 38285142629680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "DOM.scrollIntoViewIfNeeded",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 44241233412512
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "DOM.getContentQuads",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 44241233440088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 44241233463944
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 44241233540656
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Input.dispatchMouseEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "x=286.85,y=18.5,button=none",
+      "detail": "mouseMoved",
+      "offset": 44241233572816
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Input.dispatchMouseEvent",
+      "kind": "click",
+      "risk": "low",
+      "flags": [],
+      "target": "x=286.85,y=18.5,button=left,clickCount=1",
+      "detail": "mousePressed",
+      "offset": 44241233582120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Input.dispatchMouseEvent",
+      "kind": "click",
+      "risk": "low",
+      "flags": [],
+      "target": "x=286.85,y=18.5,button=left,clickCount=1",
+      "detail": "mouseReleased",
+      "offset": 44241233589168
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233386120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233386808
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233396088
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233427680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233475328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233485048
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233552320
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233606104
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233614328
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 44241233622224
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457091888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.dataReceived",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457096776
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457097520
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457098368
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.loadingFinished",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457111696
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.domContentEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457125648
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457126304
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.loadEventFired",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457292440
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457293096
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 45236457293856
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 46646817467208
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.releaseObject",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 46646817483440
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 46646817543248
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Input.insertText",
+      "kind": "type",
+      "risk": "medium",
+      "flags": [
+        "text_input"
+      ],
+      "target": "",
+      "detail": "[REDACTED:typed-input len=47]",
+      "offset": 46646817581024
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.releaseObject",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 46646817598272
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 46646817555208
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 46646817563672
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 46646817569232
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 46646817588864
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.navigate",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 51008823925464
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedNavigating",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51008823955440
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStartedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51008823956240
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSent",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "GET",
+      "offset": 51008823963360
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.requestWillBeSentExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Accept,Accept-Encoding,Connection,Host,Sec-Fetch-Dest,Sec-Fetch-Mode,Sec-Fetch-Site,Sec-Fetch-User,Upgrade-Insecure-Requests,User-Agent,sec-ch-ua,sec-ch-ua-mobile,sec-ch-ua-platform",
+      "offset": 51008824024080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceivedExtraInfo",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "headers=Cache-Control,Content-Length,Content-Type,Date,Server",
+      "offset": 51008824033784
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.responseReceived",
+      "kind": "network",
+      "risk": "medium",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "status=200",
+      "offset": 51008824042048
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51008824130640
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51008824139376
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextsCleared",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51008824144584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameNavigated",
+      "kind": "navigate",
+      "risk": "low",
+      "flags": [],
+      "target": "http://127.0.0.1:35095/",
+      "detail": "",
+      "offset": 51008824145224
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51008824091904
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51424081276360
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51424081322992
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51424081364584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51424081397408
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.releaseObject",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51424081413584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51424081468280
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51424081289992
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51424081295552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51424081334456
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51424081375984
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.evaluate",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51961005438072
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51961005463848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51961005464632
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 51961005465400
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51961005486880
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51961005528152
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 51961005569848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51961005349288
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51961005474504
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51961005500496
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51961005539560
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 51961005581216
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Browser.getVersion",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 55445249992856
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.setAutoAttach",
+      "kind": "attach",
+      "risk": "low",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 55445250057024
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 55445250047000
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 55445250061568
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.evaluate",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 59046172037456
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 62467865847752
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.callFunctionOn",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "js_eval"
+      ],
+      "target": "",
+      "detail": "[REDACTED:script]",
+      "offset": 62467865958368
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Storage.setCookies",
+      "kind": "write_cookies",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 62467866044632
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 62467865863680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 62467865969728
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 62467866052888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138137024
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138137784
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138138552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138139312
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138140080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.createIsolatedWorld",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138178248
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138196176
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.executionContextCreated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 63012138286184
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138130848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138135424
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138136416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138140848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138197008
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138197616
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138198240
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138198848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138199456
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138200064
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138220656
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138221264
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 63012138287080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.createBrowserContext",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67536386578688
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Browser.setDownloadBehavior",
+      "kind": "download",
+      "risk": "medium",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67536386646968
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67536386587256
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67536386653408
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.createTarget",
+      "kind": "new_target",
+      "risk": "low",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280043840
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.attachedToTarget",
+      "kind": "attach",
+      "risk": "medium",
+      "flags": [
+        "debugger_attach"
+      ],
+      "target": "",
+      "detail": "page",
+      "offset": 67650280058080
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Browser.getWindowForTarget",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280112416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280139848
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.getFrameTree",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280142120
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Log.enable",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280144680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.setLifecycleEventsEnabled",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280146920
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280149232
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.addScriptToEvaluateOnNewDocument",
+      "kind": "evaluate",
+      "risk": "medium",
+      "flags": [
+        "script_injection"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280151928
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.enable",
+      "kind": "lifecycle",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280162128
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Target.setAutoAttach",
+      "kind": "attach",
+      "risk": "low",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280168072
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Emulation.setFocusEmulationEnabled",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280170416
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Browser.setWindowBounds",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280176064
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Emulation.setDeviceMetricsOverride",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280179024
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.setFontFamilies",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280183552
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Emulation.setEmulatedMedia",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280187680
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Runtime.runIfWaitingForDebugger",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280191584
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Network.policyUpdated",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280217800
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "Page.frameStoppedLoading",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 67650280222888
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280123816
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280124424
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280212912
+    },
+    {
+      "pid": 10256,
+      "process": "playwright-controller",
+      "framework": "cdp",
+      "method": "CDP.response",
+      "kind": "other",
+      "risk": "info",
+      "flags": [],
+      "target": "",
+      "detail": "",
+      "offset": 67650280223568
+    },
+    {
+      "pid": 10268,
+      "process": "chromium-browser",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 47605421143768
+    },
+    {
+      "pid": 10268,
+      "process": "chromium-browser",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 47605421145816
+    },
+    {
+      "pid": 10268,
+      "process": "chromium-browser",
+      "framework": "cdp",
+      "method": "Page.lifecycleEvent",
+      "kind": "other",
+      "risk": "info",
+      "flags": [
+        "heuristic_classification"
+      ],
+      "target": "",
+      "detail": "",
+      "offset": 47605423635696
+    }
+  ]
+}

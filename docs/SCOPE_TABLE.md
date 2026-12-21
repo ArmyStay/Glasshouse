@@ -13,13 +13,13 @@
 | Playwright call records | framework records with `file:line`; env/source-path leaks flagged | implemented, synthetic-suite covered |
 | MCP tool calls | `tools/call` records; argv/source-path leaks flagged | implemented, synthetic-suite covered |
 | Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports; **client↔listener pairing from TCP endpoint structures** (`TCP.debug_client` rows name both owners — "PID A is the client of PID B's debug port") | implemented; handle/net paths unvalidated on live Windows |
-| Scan coverage accounting | per-scan coverage line: `scanned X MiB; Y MiB unreadable (paged-out=…, transition=…, demand-zero=…, unmapped=…)` where read errors expose a reason; mapping gaps are unknown and may include reservations; `paged-out` pages can be recovered by attaching the pagefile as a swap layer (`--single-swap-locations`) | implemented (synthetic tests); reason taxonomy unvalidated on live Windows |
+| Scan coverage accounting | reports bytes actually scanned and read failures classified by page state; virtual-address mapping gaps and reservations are excluded from physical coverage totals; `paged-out` pages can be recovered by attaching the pagefile as a swap layer (`--single-swap-locations`) | implemented (synthetic tests); reason taxonomy unvalidated on live Windows |
 | Attribution & selection | conservative role classification; kernel/PEB image-name cross-checks; parent-child evidence | implemented, synthetic-suite covered |
 | Sequence rules | process-relationship findings with confidence bounded per corroborating region | implemented, synthetic-suite covered |
 | YARA content triage | `yara.content_triage` hits labelled "TRIAGE SIGNAL ONLY — not evidence" | implemented; triage is never evidence |
 | Canary verification | salted digests prove planted values were recovered; the canary path is never published | implemented |
 | Redaction | on by default; `--no-redact` requires `--confirm-no-redact` | implemented |
-| Timesketch-compatible JSONL | `message`/`datetime`/`timestamp_desc` on every row (fallback chain below) | implemented; a real Timesketch import has not been performed |
+| Timesketch-shaped JSONL | `message`/`timestamp_desc` on every row; `datetime` only when recovered from the protocol record | implemented; a real Timesketch import has not been performed |
 | Gecko/WebKit session identification | `-juggler-pipe`/`-juggler=PORT`, `-marionette`, `-start-debugger-server [port]`, their listeners, and pipe-name hints | identification only — protocol messages are not parsed |
 
 ## Not covered — known evasions and limitations
@@ -36,16 +36,16 @@
 | Post-session memory lifetime | residue survival after session end is planned as scenario RT-4, not yet measured | unmeasured |
 | Full TSF memory carve (UTF-16 secrets) | linger-in-memory secrets need low-anchor parser work, deferred by decision | deferred |
 
-## Timesketch `datetime` fallback chain
+## Timesketch timestamps
 
-The Timesketch importer requires `message`, `datetime` and `timestamp_desc` on
-every row, so rows without a recovered wall-clock time get a labelled
-fallback — never a disguised one:
+JSONL rows carry `message`, `timestamp_desc`, and `time_source`. `datetime` is
+emitted only when a wall-clock timestamp was recovered from the protocol
+record. Process creation and image capture times are not assigned to actions.
+Rows without event time say so explicitly and the file is sorted by process ID
+and memory offset; this order is not event chronology.
 
-1. wall-clock time recovered from the protocol record (`timestamp_desc` says
-   "wall-clock time recovered from the protocol record"),
-2. the owning process's create time ("process create time used as fallback…"),
-3. the image capture time (`--image-capture-time`, which `lab/spike.ps1`
-   passes) ("image capture time used as fallback…"),
-4. otherwise `datetime` is omitted and `timestamp_desc` states the ordering is
-   memory-offset only.
+`--image-capture-time` remains available for capture-level context such as
+offline CVE comparisons. It is never used as an event timestamp. Timesketch
+imports that require a non-null datetime cannot treat untimed rows as
+chronological events; their offsets remain useful for within-process carving
+review only.

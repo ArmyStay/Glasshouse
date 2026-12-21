@@ -141,8 +141,9 @@ is content triage only; for general YARA scanning Volatility's
 The local demo (`demo/`, `lab/spike.ps1`) drives a real browser through the
 same flows and captures a disposable VM memory image end-to-end; the sample
 workflow is written down step by step in `HUMAN_TASKS.md`. The JSONL output
-carries Timesketch-compatible `message`/`datetime`/`timestamp_desc` fields
-(the timeline imports directly); the table output is readable as-is.
+carries `message`/`timestamp_desc` fields, with `datetime` only for wall-clock
+values recovered from the protocol record. Untimed rows remain untimed; offsets
+are locations, not event timestamps. The table output is readable as-is.
 
 ## Getting the sample
 

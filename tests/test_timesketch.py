@@ -24,7 +24,7 @@ def test_timesketch_fields_for_an_untimed_record_stay_honest():
               "time": None}
     fields = controlplane.timesketch_fields(record)
     assert "datetime" not in fields
-    assert "memory-offset only" in fields["timestamp_desc"]
+    assert "process ID and memory offset only" in fields["timestamp_desc"]
     assert "Page.navigate" in fields["message"]
 
 
@@ -54,40 +54,29 @@ def test_timesketch_epoch_inputs_are_parsed_or_rejected_without_raising():
         assert "message" in fields and "timestamp_desc" in fields
 
 
-def test_timesketch_fallback_time_and_description():
-    # Timesketch rows require datetime; rows without wall-clock times fall
-    # back to the process create time and say so in timestamp_desc.
+def test_untimed_rows_do_not_use_process_or_capture_time():
     record = {"pid": 7, "process": "chrome.exe", "action": "transport",
               "method": "shared_pipe_handle", "target": "", "risk": "low", "time": None}
-    fields = controlplane.timesketch_fields(record, fallback_when=1765200000123)
-    assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
-    assert "fallback" in fields["timestamp_desc"] and "create time" in fields["timestamp_desc"]
-    # A supplied description is preserved verbatim (the image-capture case).
-    fields = controlplane.timesketch_fields(
-        {"pid": 7, "process": "chrome.exe", "action": "network", "method": "TCP.debug_listener",
-         "target": "", "risk": "low", "time": None},
-        fallback_when=1765200000123,
-        fallback_desc="image capture time used as fallback; no wall-clock time recovered from the record")
-    assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
-    assert fields["timestamp_desc"] == "image capture time used as fallback; no wall-clock time recovered from the record"
+    fields = controlplane.timesketch_fields(record)
+    assert "datetime" not in fields
+    assert fields["time_source"] is None
+    assert "process ID and memory offset only" in fields["timestamp_desc"]
 
 
-def test_timesketch_prefers_wall_clock_and_rejects_bad_fallbacks():
+def test_timesketch_uses_only_record_time_and_rejects_bad_values():
     record = {"pid": 7, "process": "chrome.exe", "action": "x", "method": "y",
               "target": "", "risk": "low", "time": 1765200000123}
-    fields = controlplane.timesketch_fields(record, fallback_when=1)
+    fields = controlplane.timesketch_fields(record)
     assert fields["datetime"] == "2025-12-08T13:20:00.123000+00:00"
-    assert "wall-clock" in fields["timestamp_desc"] and "fallback" not in fields["timestamp_desc"]
-    # Bad fallback values must not raise and must not invent a datetime.
+    assert "wall-clock" in fields["timestamp_desc"]
+    # Bad record timestamps must not raise or invent a datetime.
     untimed = dict(record, time=None)
     for weird in (1e308, float("nan"), object(), "not-a-time", True):
-        fields = controlplane.timesketch_fields(untimed, fallback_when=weird)
+        fields = controlplane.timesketch_fields(dict(untimed, time=weird))
         assert "datetime" not in fields
-        assert "memory-offset only" in fields["timestamp_desc"]
+        assert "process ID and memory offset only" in fields["timestamp_desc"]
 
 
 def test_time_source_is_explicit_and_unknown_is_null():
     assert controlplane.timesketch_fields({'time': 1000})['time_source'] == 'record'
-    assert controlplane.timesketch_fields({'time': None}, fallback_when=1000)['time_source'] == 'process_create'
-    assert controlplane.timesketch_fields({'time': None}, fallback_when=1000, fallback_desc='image capture time used as fallback')['time_source'] == 'image_capture'
     assert controlplane.timesketch_fields({'time': None})['time_source'] is None
