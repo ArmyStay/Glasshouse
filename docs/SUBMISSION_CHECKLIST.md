@@ -1,8 +1,22 @@
 # Submission review and remaining actions
 
 This checklist summarizes the repository's reported evidence as of the
-EX-006 report. It is a handoff for the author; it does not assert that the
-organizer has received or accepted the submission.
+EX-006 report and generated summary. It is a handoff for the author; it does
+not assert that the organizer has received or accepted the submission.
+
+## Current package check
+
+- The package is one entry: Glasshouse's `ControlPlane` plugin and its support
+  parsers, not multiple contest entries.
+- The current tree's tests passed in the Ubuntu lab container: 230 passed;
+  `compileall` exited 0. Running pytest on the Windows host was blocked by
+  `WinError 5` when pytest accessed its temporary directory.
+- `py tools\\make_report.py .\\results\\glasshouse.jsonl --output
+  .\\results\\report.md` exited 0 and summarized the 124-row EX-006 JSONL.
+  The generated report and source are included in the local package archive.
+- The archive excludes memory images and compressed process dumps. EX-006's
+  raw image remains local and has not been delivered privately; that transfer
+  still needs a confirmed organizer destination.
 
 ## Evidence to present
 

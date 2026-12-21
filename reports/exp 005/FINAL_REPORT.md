@@ -50,8 +50,8 @@ All command stdout, stderr, and exit-code files are in `reports/exp 005/negative
 |---|---:|
 | `py -m pytest -q` | 0 (220 passed in 6.37s) |
 | `py -m compileall -q plugins` | 0 |
-| `VBoxManage guestcontrol Glasshouse-Win11 start --exe "C:\Program Files\Google\Chrome\Application\chrome.exe" --username naeha --passwordfile <temporary> --timeout 30000 -- --user-data-dir=C:\Users\naeha\AppData\Local\Temp\GlasshouseExp005Negative --no-first-run --new-window http://10.0.2.2:8765/` | 0 |
-| `VBoxManage guestcontrol Glasshouse-Win11 run --exe C:\Windows\System32\tasklist.exe --username naeha --passwordfile <temporary> --timeout 30000 -- /FO CSV /NH` | 0 |
+| `VBoxManage guestcontrol Glasshouse-Win11 start --exe "C:\Program Files\Google\Chrome\Application\chrome.exe" --username <guest-user> --passwordfile <temporary> --timeout 30000 -- --user-data-dir=C:\Users\<guest-user>\AppData\Local\Temp\GlasshouseExp005Negative --no-first-run --new-window http://10.0.2.2:8765/` | 0 |
+| `VBoxManage guestcontrol Glasshouse-Win11 run --exe C:\Windows\System32\tasklist.exe --username <guest-user> --passwordfile <temporary> --timeout 30000 -- /FO CSV /NH` | 0 |
 | `VBoxManage debugvm Glasshouse-Win11 dumpvmcore --filename "reports\exp 005\negative-control\mem.elf"` | 0 |
 | `vol.exe --cache-path "reports\exp 004\vol-cache" -q -f "reports\exp 005\negative-control\mem.elf" windows.info` | 0 |
 | `vol.exe --cache-path "reports\exp 004\vol-cache" -q -f "reports\exp 005\negative-control\mem.elf" windows.pslist` | 0 |
@@ -64,4 +64,4 @@ The guest `py -m pip install playwright` output said Playwright 1.66.0 was alrea
 
 ## Retained files
 
-The dump, JSONL, stdout/stderr, exit-code files, and hash text are local under `reports/exp 005/negative-control/` and ignored by Git. This report is the only EX-005 file intended for Git. At the time of EX-005, no upload or external sharing had been performed and a positive spike had not yet been run. The later [EX-006 report](../exp%20006/FINAL_REPORT.md) documents a positive capture.
+The dump, JSONL, stdout/stderr, exit-code files, and hash text are local under `reports/exp 005/negative-control/` and ignored by Git. This report is the only EX-005 file intended for Git. At the time of EX-005, no upload or external sharing had been performed and a positive spike had not yet been run. The later [EX-006 report](../exp%20006/FINAL_REPORT.md) documents a positive capture.\n

@@ -17,4 +17,11 @@ snapshot = {
     ],
 }
 path = Path(__file__).resolve().parents[1] / 'plugins/glasshouse/parsers/cve_snapshot.json'
-path.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+try:
+    previous = path.read_bytes()
+except FileNotFoundError:
+    previous = b''
+newline = '\r\n' if b'\r\n' in previous else '\n'
+rendered = json.dumps(snapshot, indent=2, sort_keys=True) + '\n'
+with path.open('w', encoding='utf-8', newline='') as output:
+    output.write(rendered.replace('\n', newline))
