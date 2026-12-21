@@ -1,34 +1,46 @@
-# Reported real-memory validation
+# Real-memory validation and interpretation
 
-**Status:** The following results were reported by the user. The images and raw output are not included in this checkout and have not been independently reproduced here.
+The experiment reports describe results supplied from the capture host. The
+EX-002 JSONL is included for review; the Windows images and EX-005/EX-006 raw
+outputs are retained locally and were not independently rerun in this checkout.
 
-## First Windows image run: Cridex
+## Controlled Windows 11 runs
 
-A reported run used the 512 MiB Windows XP SP3 32-bit Cridex image with Volatility 3 2.28.2. The image is not a purpose-built browser-automation sample. `windows.info`, `windows.pslist`, and standalone `windows.cmdline` worked; `windows.info` also reported a missing VMEM metadata warning.
+[EX-006](../reports/exp%20006/FINAL_REPORT.md) exercised default-scope
+selection, VAD scanning and handle correlation against a controlled 4 GiB
+Windows 11 VM image. Its final-code repeat used revision `e29d6ac` and the
+same image, rather than a second independent capture. It emitted 124 rows:
+86 CDP, 33 lifecycle, four shared-handle and one coverage row. These included
+one redacted `Input.insertText` and three `Storage.getCookies` records;
+multiple memory occurrences do not prove multiple user actions. No high-level
+Playwright API row or sequence finding was recovered. The named-pipe evidence
+is consistent with debug transport or a stdio capture harness. Netscan was
+inconclusive: 64 malformed/unreadable objects and no TCP debug listener.
 
-Glasshouse registered and ran. A `--scope all --stats` run scanned some process memory (for example, about 6.6 MB for explorer.exe), while some process-layer attempts failed with `TypeError`. Command-line lookups reported `SymbolError`. The plugin now passes the kernel symbol-table name instead of the kernel module name; this change has a synthetic regression test but has **not yet been retested on Cridex**. XP `netscan` correlation was skipped after `NotImplementedError`. An earlier default-scope run produced an empty JSONL file; its cause has not been established. No browser-automation artifacts were demonstrated.
+[EX-005](../reports/exp%20005/FINAL_REPORT.md) used ordinary Chrome browsing
+without a running Playwright controller. It reported no high/critical or
+sequence findings, but did report an informational WebView2 event and two
+low-risk shared-handle rows. It did not start from a restored clean snapshot;
+its very large mapping-gap and reservation estimates are not reliable
+physical coverage measurements.
 
-The reported environment passed 173 synthetic tests; its exact repository revision was not established. These results do not establish end-to-end Windows validation. Next, rerun the command-line fix and use the new failure diagnostics (process source and parent layer/type) to inspect failing active and pool-scanned process objects before changing layer handling. A controlled modern Windows browser-automation image is still needed.
+[EX-002](../reports/ex%20002/SUMMARY.md) predates the current code. Its
+136-row JSONL is available in the repository with separate Git LF and Windows
+CRLF hashes. Its original VM core is not in this checkout; its reported hash
+cannot be independently verified here. [EX-003](../reports/ex%20003/SUMMARY.md)
+did not establish a usable positive validation; its JSONL uses an older role
+label and should not be treated as current classifier output.
 
-This checkout also includes EX-006, a fresh controlled Windows 11 run using
-the current code. Volatility read the 4,438,817,548-byte image; the default
-Glasshouse scan recovered one redacted `Input.insertText`, three
-`Storage.getCookies` rows, CDP navigation/screenshot records, and four shared
-named-pipe rows. The `node.exe` / headless Chrome pipe pairing is consistent
-with debug transport or a stdio capture harness, not conclusive by itself.
-The run emitted no sequence finding. Netscan was attempted but inconclusive:
-64 objects were malformed/unreadable and no TCP debug listener was recovered.
-See [`reports/exp 006/FINAL_REPORT.md`](../reports/exp%20006/FINAL_REPORT.md)
-for commands, exit codes, process tree, hashes, logs, and exact row counts.
+## Cridex compatibility check
 
-The EX-003 JSONL is a historical artifact whose `msedgewebview2` rows use
-the older `browser` role label; it predates the `embedded_browser` role
-split and should not be read as output from the current classifier.
-
-The original EX-002 core is still absent. Its recorded digest therefore cannot
-be independently verified from this checkout. Its 136-row JSONL is available;
-the summary records separate hashes for the CRLF working-tree bytes and LF
-Git-stored bytes.
+[EX-004](../reports/exp%20004/FINAL_REPORT.md) used Windows XP SP3 Cridex
+with Volatility 3 2.28.2. `windows.pslist` and `windows.pstree` listed 17
+active processes and no browser. Default scope selected none and emitted a
+coverage row explaining the exclusions. A supplemental `--scope all` scan
+reported 23 MiB scanned and no recovered browser-automation artifacts. This
+image is not a browser-automation validation sample. One command-line read
+reported a paged address followed by a fallback `SymbolError`; the VMEM
+metadata warning also remains relevant.
 
 ## Earlier Linux process-memory report
 

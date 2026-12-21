@@ -10,15 +10,15 @@
 
 | Capability | What it delivers | State |
 |---|---|---|
-| CDP session recovery | commands, events, cookies (`Storage.getCookies`), response-shaped records (pairing disabled), typed-PII leak flags | implemented, synthetic-suite covered |
+| CDP session recovery | commands, events, cookies (`Storage.getCookies`), response-shaped records (pairing is conditional on transport evidence), typed-PII leak flags | implemented, synthetic-suite covered |
 | Playwright call records | framework records with `file:line`; env/source-path leaks flagged | implemented, synthetic-suite covered |
 | MCP tool calls | `tools/call` records; argv/source-path leaks flagged | implemented, synthetic-suite covered |
-| Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports; **client↔listener pairing from TCP endpoint structures** (`TCP.debug_client` rows name both owners — "PID A is the client of PID B's debug port") | implemented; handle/net paths unvalidated on live Windows |
+| Transport evidence (kernel) | handle walks resolve shared pipe/file objects (`shared_debug_transport_handle`, `shared_pipe_handle`); netscan listeners scored against declared debug ports; **client↔listener pairing from TCP endpoint structures** (`TCP.debug_client` rows name both owners — "PID A is the client of PID B's debug port") | handle path exercised in EX-006; network result inconclusive |
 | Scan coverage accounting | reports bytes actually scanned and read failures classified by page state; virtual-address mapping gaps and reservations are excluded from physical coverage totals; `paged-out` pages can be recovered by attaching the pagefile as a swap layer (`--single-swap-locations`) | implemented (synthetic tests); reason taxonomy unvalidated on live Windows |
 | Attribution & selection | conservative role classification; kernel/PEB image-name cross-checks; parent-child evidence | implemented, synthetic-suite covered |
 | Sequence rules | process-relationship findings with confidence bounded per corroborating region | implemented, synthetic-suite covered |
 | YARA content triage | `yara.content_triage` hits labelled "TRIAGE SIGNAL ONLY — not evidence" | implemented; triage is never evidence |
-| Canary verification | salted digests prove planted values were recovered; the canary path is never published | implemented |
+| Canary verification | salted digests support verification of recovered canary forms; protect canary files and output | implemented |
 | Redaction | on by default; `--no-redact` requires `--confirm-no-redact` | implemented |
 | Timesketch-shaped JSONL | `message`/`timestamp_desc` on every row; `datetime` only when recovered from the protocol record | implemented; a real Timesketch import has not been performed |
 | Gecko/WebKit session identification | `-juggler-pipe`/`-juggler=PORT`, `-marionette`, `-start-debugger-server [port]`, their listeners, and pipe-name hints | identification only — protocol messages are not parsed |

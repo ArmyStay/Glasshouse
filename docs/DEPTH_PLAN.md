@@ -1,5 +1,7 @@
 # Post-run depth plan — selection, specs, and the gate
 
+> Historical planning document: the current evidence and outstanding work are summarized in [validation notes](VALIDATION_REAL_MEMORY.md) and the [submission checklist](SUBMISSION_CHECKLIST.md). Proposed work below is not itself a validation claim.
+
 > **Status (10 Dec 2026): the selection below is IMPLEMENTED on this branch** (user
 > directive "Ok implement these" — the code-ordering part of the earlier rule is
 > superseded for these items): socket-pair rework, coverage-as-data, and the

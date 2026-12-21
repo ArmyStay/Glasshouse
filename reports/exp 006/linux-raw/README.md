@@ -32,7 +32,7 @@ The `results.jsonl` file has **457 rows**. Scanner reports show zero read errors
 
 - `playwright-controller.raw.gz`: 14,139,128-byte compressed partial heap.
 - `chromium-browser.raw.gz`: 1,043,198-byte compressed partial heap.
-- `results.json` and `results.jsonl`: actual scanner output and summary.
+- `results.json`: scanner output and summary included in the repository. The 457-row `results.jsonl` is referenced from the local run and is not included in the repository.
 
 SHA-256:
 
@@ -41,7 +41,7 @@ D1C09C9D92B39BEBA29A518ECB80D50B4088A234E40229B2E47E46F645EE0024  playwright-con
 9D89FB3DC89A78CB81344FFDC91E1A8B0C01B47F8B3BA4CCE13D9694FC9440AE  chromium-browser.raw.gz
 ```
 
-These process heaps contain only the demo's randomly generated canary marker and cookie, not user browsing data. The scanner output applies its normal redaction. Treat the compressed heaps as sensitive memory artifacts.
+These are reported as controlled demo heaps containing a generated canary and demo cookie, rather than a user's browsing profile. The scanner output applies its normal redaction, which is best-effort. Treat the compressed heaps as sensitive memory artifacts.
 
 ## Publication review
 
@@ -50,5 +50,5 @@ for this controlled demo. A decompression-level text scan found no email
 addresses or secret/password-label indicators. The controller heap contained
 the generated `glasshouse-raw-*` marker and `raw-demo-only-*` cookie; the
 browser heap contained loopback-demo and runtime strings. They should still
-be handled as memory artifacts, but they are not snapshots of a user's
-browsing profile or host account.
+be handled as memory artifacts, and the report identifies them as demo-process heaps rather than full snapshots.
+A text scan alone cannot guarantee that memory contains no private data.

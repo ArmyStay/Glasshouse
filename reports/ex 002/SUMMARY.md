@@ -1,5 +1,7 @@
 # EXP-002 report
 
+> Historical positive run; the later [EX-006 report](../exp%20006/FINAL_REPORT.md) describes a separate Windows image and final-code repeat.
+
 - Run: `run-20261215-192110`
 - VM: `Glasshouse-Win11`
 - Driver/controller: unlabelled `python.exe`, PID 3736

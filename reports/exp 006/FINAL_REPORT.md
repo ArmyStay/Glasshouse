@@ -1,5 +1,7 @@
 # EX-006: Windows 11 positive Playwright capture
 
+> Controlled-image report. For submission packaging and remaining checks, see the [submission checklist](../../docs/SUBMISSION_CHECKLIST.md).
+
 ## Result
 
 Captured the user-provisioned `Glasshouse-Win11` VM while its controlled Playwright agent was held open. The agent displayed the local canary page, filled the dummy marker, clicked the canary button, read the result/title, set/read the demo-only cookie, and requested a screenshot. The captured controller PID was 4676.

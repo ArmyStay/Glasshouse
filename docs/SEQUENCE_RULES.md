@@ -24,7 +24,7 @@ Every finding includes the process ID, triggering record offsets, a confidence l
 
 Findings may be missed if records are overwritten, fragmented, or lack timestamps; pages that could not be read (unmapped, paged-out without swap, compressed) are reported as **unreadable**, never as absent — they may still hold evidence. Glasshouse has no Windows memory-compression support in the Volatility 3 (volatility3 2.28.2) stack; `--single-swap-locations` can make pagefile-resident pages readable. Unrelated nearby records can still produce a co-occurrence finding, and the site comparison can miss abuse within a registrable domain.
 
-Synthetic tests cover positive and negative cases, timestamped ordering, missing times, site comparisons, per-session scoping, same-process grouping, offset limits, and finding-count bounds. The attached `VALIDATION_REAL_MEMORY.md` contains a user-provided report of Linux process-memory experiments and findings; those experiments are not Windows memory-image validation and have not been independently rerun in this checkout. The Volatility VAD walk and `netscan` integration still require an actual Windows image.
+Synthetic tests cover positive and negative cases, timestamped ordering, missing times, site comparisons, per-session scoping, same-process grouping, offset limits, and finding-count bounds. EX-006 exercised the Volatility VAD walk on a Windows image but produced no sequence finding; its netscan result was inconclusive. See [validation notes](VALIDATION_REAL_MEMORY.md).
 
 ## Worked example — kernel socket pairing (client ↔ listener)
 
@@ -45,5 +45,5 @@ accepted connection on the browser side names its client PID the same way.
 When the listener carries no debugging flag (Chrome 136+ default profile,
 in-process CDP enablement), the pair still reports — "listener carries no
 debugging flag (possible in-process CDP enablement)" — but stays at the weak
-0.45 tier with `no_debug_port_flag`: evidence of a live debug channel, not of
-how it was enabled.
+0.45 tier with `no_debug_port_flag`: a possible debug channel, not proof of
+its purpose or how it was enabled.
